@@ -24,7 +24,6 @@
 #include "ivp_template_constraint.hxx"
 #include "ivp_controller_factory.hxx"
 #include "ivp_actuator_spring.hxx"
-#include "ivp_listener_object.hxx"
 #include "ivp_collision_filter.hxx"
 #include "ivp_surbuild_ledge_soup.hxx"
 #include "ivp_controller_buoyancy.hxx"
@@ -156,6 +155,8 @@ public:
     static void OnPhysicsAttribute(CKAttributeType, CKBOOL, CKBeObject *, void *);
     void SetPhysicsPrecision();
     void RestorePrecision();
+    CKBOOL IsBodyInWorld(IVP_Real_Object *body) const;
+    CKBOOL IsControllerInWorld(IVP_Controller *controller) const;
     void DetachObject(CK3dEntity *entity);
     IVP_Controller *GetController(CKBehavior *beh);
     IVP_Controller *ReleaseController(CKBehavior *beh);
@@ -202,7 +203,6 @@ public:
     IVP_SurfaceManager *GetSurfaceByName(const char *name, CKBOOL rebuild);
     void AddCollisionSurface(const char *name, IVP_SurfaceManager *surface, IVP_Compact_Surface *compact,
                              CKBOOL save, CKBOOL rebuild);
-    void ReleaseCollisionSurface(PhysicsCollisionSurface &entry);
     void DeleteCollisionSurfaces(CKBOOL rebuildOnly);
     void SaveCollisionSurfaces(CKStateChunk *chunk);
     CKERROR LoadCollisionSurfaces(CKStateChunk *chunk);

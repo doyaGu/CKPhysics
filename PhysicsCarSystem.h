@@ -1,27 +1,24 @@
 #ifndef PHYSICS_CARSYSTEM_H
 #define PHYSICS_CARSYSTEM_H
 
-#include "ivp_listener_object.hxx"
+#include "ivp_car_system.hxx"
 
-class PhysicsVehicle;
-class IVP_Car_System;
-class IVP_Template_Car_System;
+class CKPhysicsManager;
 
-class PhysicsCarListener : public IVP_Listener_Object
+class PhysicsCarSystem : public IVP_Car_System_Real_Wheels
 {
 public:
-    explicit PhysicsCarListener(PhysicsVehicle *vehicle) : m_Vehicle(vehicle) {}
+    PhysicsCarSystem(IVP_Environment *env, IVP_Template_Car_System *car);
+    virtual ~PhysicsCarSystem();
 
-    void Attach(IVP_Real_Object *body, IVP_Real_Object **wheels);
-    void Detach(IVP_Real_Object *body, IVP_Real_Object **wheels);
-    virtual void event_object_deleted(IVP_Event_Object *);
-    virtual void event_object_created(IVP_Event_Object *) {}
-    virtual void event_object_revived(IVP_Event_Object *) {}
-    virtual void event_object_frozen(IVP_Event_Object *) {}
+    bool IsValid() const { return car_constraint_solver != NULL; }
+    bool HasSolver(CKPhysicsManager *manager) const;
+    void Release(CKPhysicsManager *manager);
 
-    PhysicsVehicle *m_Vehicle;
+private:
+    void ReleaseActuators(CKPhysicsManager *manager);
 };
 
-IVP_Car_System *CreateCarSystem(PhysicsVehicle *vehicle, IVP_Template_Car_System *car);
+IVP_Car_System *CreateCarSystem(IVP_Environment *env, IVP_Template_Car_System *car);
 
 #endif

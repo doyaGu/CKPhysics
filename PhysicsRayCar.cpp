@@ -1,15 +1,15 @@
 #include "PhysicsRayCar.h"
-#include "PhysicsVehicle.h"
+#include "ivp_cache_object.hxx"
 #include "ivp_compact_ledge.hxx"
 #include "ivp_ray_solver.hxx"
 #include "ivp_solver_core_reaction.hxx"
 #include "VxScalar.h"
 #include <math.h>
 
-PhysicsRayCar::PhysicsRayCar(PhysicsVehicle *vehicle, IVP_Template_Car_System *car)
-    : IVP_Controller_Raycast_Car(vehicle->m_PhysicsManager->GetEnvironment(), car), PhysicsCarListener(vehicle)
+PhysicsRayCar::PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System *car)
+    : IVP_Controller_Raycast_Car(manager->GetEnvironment(), car)
 {
-    m_PhysicsManager = vehicle->m_PhysicsManager;
+    m_PhysicsManager = manager;
     m_SpeedSquared = 0.0f;
     m_CounterTorque = car->body_counter_torque_factor;
     for (int i = 0; i < n_wheels; ++i)
@@ -27,14 +27,12 @@ PhysicsRayCar::PhysicsRayCar(PhysicsVehicle *vehicle, IVP_Template_Car_System *c
         wheel.friction_of_wheel = car->friction_of_wheel[i];
         wheel.torque = 0.0f;
     }
-    Attach(car_body, m_Wheels);
     m_PhysicsManager->m_RayCars.PushBack(this);
 }
 
 PhysicsRayCar::~PhysicsRayCar()
 {
     m_PhysicsManager->m_RayCars.Remove(this);
-    Detach(car_body, m_Wheels);
 }
 
 void PhysicsRayCar::do_raycasts(IVP_Event_Sim *event, int count, IVP_Ray_Solver_Template *rays, IVP_Ray_Hit *hits,
@@ -98,25 +96,30 @@ void PhysicsRayCar::update_body_countertorque()
 
 void PhysicsRayCar::update_wheel_positions()
 {
-    IVP_U_Matrix pose;
-    car_body->get_m_world_f_object_AT(&pose);
+    IVP_Cache_Object *cache = car_body->get_cache_object();
+    IVP_U_Matrix core;
+    car_body->calc_m_core_f_object(&core);
     for (int i = 0; i < n_wheels; ++i)
     {
+        if (!m_PhysicsManager->IsBodyInWorld(m_Wheels[i]))
+            continue;
         IVP_Raycast_Car_Wheel &wheel = wheels_of_car[i];
-        IVP_U_Float_Point local;
-        local.add_multiple(&wheel.hp_cs, &wheel.spring_direction_cs, wheel.raycast_dist - wheel.wheel_radius);
+        IVP_U_Float_Point center, local;
+        center.add_multiple(&wheel.hp_cs, &wheel.spring_direction_cs, wheel.raycast_dist - wheel.wheel_radius);
+        core.vimult4(&center, &local);
         IVP_U_Point position;
-        pose.vmult4(&local, &position);
+        cache->transform_position_to_world_coords(&local, &position);
         IVP_U_Point axis(&wheel.axis_direction_cs), up(0, 0, 0);
         up.k[index_y] = -1;
         up.rotate(index_x, wheel.angle_wheel);
         IVP_U_Matrix3 rotation, world;
         rotation.init_normized3_col(&axis, index_x, &up);
-        pose.mmult3(&rotation, &world);
+        cache->m_world_f_object.mmult3(&rotation, &world);
         IVP_U_Quat q;
         q.set_quaternion(&world);
         m_Wheels[i]->beam_object_to_new_position(&q, &position);
     }
+    cache->remove_reference();
 }
 
 void PhysicsRayCar::get_skid_info(IVP_Wheel_Skid_Info *info)

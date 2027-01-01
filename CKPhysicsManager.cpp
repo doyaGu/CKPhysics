@@ -7,7 +7,6 @@
 #include "VxMemory.h"
 #include "ivp_compact_surface.hxx"
 #include "ivp_compact_ledge.hxx"
-#include "ivp_controller_motion.hxx"
 #include "ivp_actuator.hxx"
 #include <stdio.h>
 #include <math.h>
@@ -260,52 +259,6 @@ static void DeleteCollisionSurface(PhysicsCollisionSurface &entry)
     delete entry.m_SurfaceManager;
 }
 
-// A name can be replaced while several polygons still use the previous geometry.
-class PhysicsSurfaceListener : public IVP_Listener_Object
-{
-public:
-    explicit PhysicsSurfaceListener(const PhysicsCollisionSurface &surface) : m_Surface(surface), m_Count(0) {}
-
-    virtual void event_object_deleted(IVP_Event_Object *event)
-    {
-        event->real_object->remove_listener_object(this);
-        if (!--m_Count)
-        {
-            DeleteCollisionSurface(m_Surface);
-            delete this;
-        }
-    }
-
-    virtual void event_object_created(IVP_Event_Object *) {}
-    virtual void event_object_revived(IVP_Event_Object *) {}
-    virtual void event_object_frozen(IVP_Event_Object *) {}
-
-    PhysicsCollisionSurface m_Surface;
-    int m_Count;
-};
-
-void CKPhysicsManager::ReleaseCollisionSurface(PhysicsCollisionSurface &entry)
-{
-    PhysicsSurfaceListener *listener = NULL;
-    if (m_Environment)
-    {
-        CKAttributeManager *am = m_Context->GetAttributeManager();
-        const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(m_ObjectType);
-        for (int i = 0; i < objects.Size(); ++i)
-        {
-            PhysicsObject *object = GetPhysicsObject((CK3dEntity *)objects[i]);
-            if (!object || !object->m_RealObject || object->m_SurfaceManager != entry.m_SurfaceManager)
-                continue;
-            if (!listener)
-                listener = new PhysicsSurfaceListener(entry);
-            ++listener->m_Count;
-            object->m_RealObject->add_listener_object(listener);
-        }
-    }
-    if (!listener)
-        DeleteCollisionSurface(entry);
-}
-
 void CKPhysicsManager::DestroyEnvironment()
 {
     m_RayCars.Clear();
@@ -392,15 +345,8 @@ void CKPhysicsManager::AddCollisionSurface(const char *name, IVP_SurfaceManager 
     PhysicsCollisionSurface entry(surface, compact);
     entry.m_Save = save;
     entry.m_Rebuild = rebuild;
-    XString key(name);
-    PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Find(key);
-    if (it != m_CollisionSurfaces.End())
-    {
-        ReleaseCollisionSurface(*it);
-        *it = entry;
-    }
-    else
-        m_CollisionSurfaces.Insert(key, entry);
+    // Loading a duplicate name overwrites the entry. Existing polygons still use the old surface.
+    m_CollisionSurfaces.Insert(XString(name), entry);
 }
 
 void CKPhysicsManager::DeleteStoredSurface(const char *name)
@@ -410,7 +356,7 @@ void CKPhysicsManager::DeleteStoredSurface(const char *name)
     PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Find(XString(name));
     if (it == m_CollisionSurfaces.End())
         return;
-    ReleaseCollisionSurface(*it);
+    DeleteCollisionSurface(*it);
     m_CollisionSurfaces.Remove(it);
 }
 
@@ -420,7 +366,7 @@ void CKPhysicsManager::DeleteCollisionSurfaces(CKBOOL rebuildOnly)
     {
         if (!rebuildOnly || (*it).m_Rebuild)
         {
-            ReleaseCollisionSurface(*it);
+            DeleteCollisionSurface(*it);
             it = m_CollisionSurfaces.Remove(it);
         }
         else
@@ -499,9 +445,10 @@ void CKPhysicsManager::OnPhysicsAttribute(CKAttributeType, CKBOOL added, CKBeObj
         return;
     if (man->m_Environment && object->m_RealObject)
     {
-        man->DetachObject(entity);
-        delete object->m_Motion;
-        object->m_RealObject->delete_silently();
+        // Direct attribute removal leaves the body in the environment.
+        object->m_RealObject->enable_collision_detection(IVP_FALSE);
+        object->m_RealObject->client_data = NULL;
+        object->m_RealObject->l_default_material = NULL;
     }
     delete object->m_Material;
     delete object;
@@ -518,6 +465,17 @@ void CKPhysicsManager::RegisterAttributes()
     m_RayMaterial =
         am->RegisterNewAttributeType("Physics Raycast Car Material", CKPGUID_FLOAT, CKCID_MATERIAL, CK_ATTRIBUT_SYSTEM);
     am->SetAttributeCategory(m_RayMaterial, "Physics Manager");
+}
+
+CKBOOL CKPhysicsManager::IsBodyInWorld(IVP_Real_Object *body) const
+{
+    if (!m_Environment || !body)
+        return FALSE;
+    IVP_Cluster *root = m_Environment->get_root_cluster();
+    for (IVP_Object *obj = root->get_first_object_of_cluster(); obj; obj = root->get_next_object_in_cluster(obj))
+        if (obj == body)
+            return TRUE;
+    return FALSE;
 }
 
 void CKPhysicsManager::DetachObject(CK3dEntity *entity)
@@ -565,8 +523,6 @@ void CKPhysicsManager::RemoveBody(CK3dEntity *ent, CKBOOL silent)
     if (!object || !object->m_RealObject)
         return;
     DetachObject(ent);
-    delete object->m_Motion;
-    object->m_Motion = NULL;
     if (silent)
         object->m_RealObject->delete_silently();
     else
@@ -816,6 +772,17 @@ static CKBOOL HasController(IVP_Real_Object *body, IVP_Controller *controller)
     return FALSE;
 }
 
+CKBOOL CKPhysicsManager::IsControllerInWorld(IVP_Controller *controller) const
+{
+    if (!m_Environment || !controller)
+        return FALSE;
+    IVP_Cluster *root = m_Environment->get_root_cluster();
+    for (IVP_Object *obj = root->get_first_object_of_cluster(); obj; obj = root->get_next_object_in_cluster(obj))
+        if (obj->get_type() != IVP_CLUSTER && HasController(obj->to_real(), controller))
+            return TRUE;
+    return FALSE;
+}
+
 IVP_Controller *CKPhysicsManager::GetController(CKBehavior *beh)
 {
     CKParameterIn *input = beh->GetInputParameter(0);
@@ -828,13 +795,7 @@ IVP_Controller *CKPhysicsManager::GetController(CKBehavior *beh)
         return NULL;
 
     // Destroy can leave other parameters unchanged. Check membership before using a copied pointer.
-    if (HasController(m_FixedObject.m_RealObject, controller))
-        return controller;
-    const XObjectPointerArray &objects = m_Context->GetAttributeManager()->GetGlobalAttributeListPtr(m_ObjectType);
-    for (int i = 0; i < objects.Size(); ++i)
-        if (HasController(GetBody((CK3dEntity *)objects[i]), controller))
-            return controller;
-    return NULL;
+    return IsControllerInWorld(controller) ? controller : NULL;
 }
 
 IVP_Controller *CKPhysicsManager::ReleaseController(CKBehavior *beh)

@@ -11,7 +11,10 @@ void PhysicsVehicle::Reset()
 {
     if (m_CarSystem)
     {
-        delete m_CarSystem;
+        if (!m_Raycast)
+            ((PhysicsCarSystem *)m_CarSystem)->Release(m_PhysicsManager);
+        else if (m_PhysicsManager->m_RayCars.IsHere((PhysicsRayCar *)m_CarSystem))
+            delete m_CarSystem;
         m_CarSystem = NULL;
     }
 }
@@ -119,13 +122,13 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
         }
         if (mask & 2)
         {
+            CKAttributeManager *am = context->GetAttributeManager();
+            const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(man->m_ObjectType);
             for (int i = 0; i < 4; ++i)
             {
-                if (m_Wheels[i])
-                {
+                if (m_Wheels[i] && objects.IsHere(m_Wheels[i]))
                     man->RemoveBody(m_Wheels[i]);
-                    m_Wheels[i] = NULL;
-                }
+                m_Wheels[i] = NULL;
             }
         }
         beh->ActivateOutput(1, TRUE);
@@ -246,9 +249,9 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     m_Radius = radius;
             }
             if (flags & 2)
-                m_CarSystem = new PhysicsRayCar(this, &t);
+                m_CarSystem = new PhysicsRayCar(man, &t);
             else
-                m_CarSystem = CreateCarSystem(this, &t);
+                m_CarSystem = CreateCarSystem(man->GetEnvironment(), &t);
 
             if (!m_CarSystem)
             {
@@ -260,7 +263,14 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             beh->ActivateOutput(0, TRUE);
         }
     }
-    if (!m_CarSystem)
+    if (!m_CarSystem || man->GetBody(e) != m_Chassis)
+        return CKBR_OK;
+    if (m_Raycast)
+    {
+        if (!man->m_RayCars.IsHere((PhysicsRayCar *)m_CarSystem))
+            return CKBR_OK;
+    }
+    else if (!((PhysicsCarSystem *)m_CarSystem)->HasSolver(man))
         return CKBR_OK;
     Update(behcontext);
     m_Chassis->ensure_in_simulation();

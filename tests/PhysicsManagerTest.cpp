@@ -203,6 +203,11 @@ int main(int argc, char **argv)
     check(it != physics->m_CollisionSurfaces.End() && (*it).m_Save && !(*it).m_Rebuild, "stored surface flags");
     check(((size_t)(*it).m_CompactSurface & 15) == 0, "surface alignment");
     check((*it).m_SurfaceManager != second->m_SurfaceManager, "replacement surface");
+    IVP_SurfaceManager *stored = (*it).m_SurfaceManager;
+    CheckStoredSurface(manager, entity->GetAttributeParameter(type));
+    it = physics->m_CollisionSurfaces.Find(XString("Box_Surface"));
+    check(it != physics->m_CollisionSurfaces.End() && (*it).m_SurfaceManager != stored, "replace unused surface");
+    check(physics->m_CollisionSurfaces.Size() == 1, "one entry per surface name");
     IVP_SurfaceManager_Polygon *old = (IVP_SurfaceManager_Polygon *)second->m_SurfaceManager;
     const IVP_Compact_Surface *surface = old->get_compact_surface();
     int size = surface->get_size();

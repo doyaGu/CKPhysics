@@ -72,8 +72,26 @@ enum CarStop
     CarReset,
     WheelDeleted,
     BodyRemoved,
+    WheelRemoved,
+    UnphysicalizeBody,
+    UnphysicalizeWheel,
+    SilentBody,
+    SilentWheel,
     WorldReset
 };
+
+static void CheckCarAnchors(CKContext *ctx)
+{
+    CKAttributeManager *am = ctx->GetAttributeManager();
+    CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
+    const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(type);
+    for (int i = 0; i < objects.Size(); ++i)
+    {
+        PhysicsObject *part = NULL;
+        ((CK3dEntity *)objects[i])->GetAttributeParameter(type)->GetValue(&part);
+        check(part && part->m_RealObject && !part->m_RealObject->get_first_anchor(), "car actuators released");
+    }
+}
 
 static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames,
                   CarStop stop = CarOff)
@@ -128,6 +146,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         c.DeltaTime = varied ? float(5 + (i * 7) % 25) : 16.0f;
         c.TimeManager->SetLastDeltaTime(c.DeltaTime);
         car->ActivateInput(varied && i >= 80 ? 3 : 2, TRUE);
+        if (!varied && (stop == SilentWheel || stop == SilentBody))
+            car->ActivateInput(6, TRUE);
         if (i >= 20 && i < 50)
             car->ActivateInput(varied ? 5 : 4, TRUE);
         int result = car->GetFunction()(c);
@@ -158,6 +178,24 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 for (int n = 0; n < 4; ++n)
                     check((state->m_Wheels[n] != NULL) == !(mask & 2), "retained wheel");
 
+                CheckCarAnchors(ctx);
+                if (mask != 3)
+                {
+                    for (int frame = 0; frame < 60; ++frame)
+                    {
+                        c.TimeManager->SetLastDeltaTime(16.0f);
+                        m->PreProcess();
+                        if (varied && !(mask & 2))
+                        {
+                            for (int n = 0; n < 4; ++n)
+                            {
+                                VxVector position;
+                                state->m_Wheels[n]->GetPosition(&position);
+                                check(position.y > -.31f && position.y < -.30f, "retained ray wheel height");
+                            }
+                        }
+                    }
+                }
                 mask = 3;
                 car->GetInputParameter(3)->GetRealSource()->SetValue(&mask);
                 car->ActivateInput(1, TRUE);
@@ -166,17 +204,48 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
                 check(!am->GetGlobalAttributeListPtr(type).Size(), "all car parts removed");
             }
-            else if (stop == WheelDeleted)
-                ctx->DestroyObject(chassis->GetChild(0));
-            else if (stop == BodyRemoved)
-                chassis->RemoveAttribute(ctx->GetAttributeManager()->GetAttributeTypeByName("Physics Object"));
             else
-                m->OnCKPostReset();
+            {
+                CKPhysicsManager *physics = (CKPhysicsManager *)m;
+                CKAttributeManager *am = ctx->GetAttributeManager();
+                CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
+                CK3dEntity *wheel = state->m_Wheels[0];
+                IVP_Real_Object *body = state->m_Chassis;
+                IVP_Car_System *system = state->m_CarSystem;
+                bool removeBody = stop == UnphysicalizeBody || stop == SilentBody;
+                if (stop == WheelDeleted)
+                    ctx->DestroyObject(wheel);
+                else if (stop == BodyRemoved || stop == WheelRemoved)
+                    (stop == BodyRemoved ? chassis : wheel)->RemoveAttribute(type);
+                else if (stop == WorldReset)
+                    m->OnCKPostReset();
+                else
+                {
+                    CKBehavior *remove = block(ctx, removeBody ? chassis : wheel, CKGUID(0x342E1060, 0x589765A3));
+                    int silent = stop == SilentBody || stop == SilentWheel;
+                    remove->SetLocalParameterValue(0, &silent);
+                    run(ctx, remove);
+                }
+
+                check(state->m_Chassis == body && state->m_Wheels[0] == wheel && state->m_CarSystem == system,
+                      "part removal keeps behavior locals");
+                check(am->GetGlobalAttributeListPtr(type).Size() == (stop == WorldReset ? 0 : 4), "remaining parts");
+                bool ray = varied && !removeBody && stop != WorldReset;
+                check(physics->m_RayCars.Size() == (ray ? 1 : 0), "ray controller lifetime");
+                if (ray)
+                    check((void *)physics->m_RayCars[0] == system, "same ray controller");
+            }
 
             for (int n = 0; n < car->GetInputCount(); ++n)
                 car->ActivateInput(n, FALSE);
-            check(car->GetFunction()(c) == CKBR_OK, "car released");
+            bool active = stop == WheelRemoved ||
+                          (varied && (stop == WheelDeleted || stop == UnphysicalizeWheel || stop == SilentWheel));
+            check(car->GetFunction()(c) == (active ? CKBR_ACTIVATENEXTFRAME : CKBR_OK), "car after removal");
+            if (active)
+                m->PreProcess();
             car->CallCallbackFunction(CKM_BEHAVIORRESET);
+            check(!state->m_CarSystem, "release controller on behavior reset");
+            CheckCarAnchors(ctx);
             m->OnCKPostReset();
             return;
         }
