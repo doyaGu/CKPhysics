@@ -1,0 +1,81 @@
+# Physics
+
+Virtools 2.1 Physics building blocks and Physics Manager. The reference binary for this reconstruction is the Win32 version 2.1.0.9 shipped with Demolition Champions.
+
+The manager GUID is `02B90B3D-518D34DF`. The behavior library GUID is `21992370-63737F6E`. The declaration sequence in [Physics.cpp](Physics.cpp) follows the original DLL. Each file in [Behaviors](Behaviors) defines the declaration, prototype, runtime function and any prototype callback for one building block.
+
+[CKPhysicsManager.cpp](CKPhysicsManager.cpp) owns the IVP environment and registers parameter types. [PhysicsObject.cpp](PhysicsObject.cpp) constructs the bodies and writes poses back to Virtools. [PhysicsContactListener.cpp](PhysicsContactListener.cpp) records collisions after IVP computes the impact velocity. The manager steps in PreProcess.
+
+[PhysicsCar.cpp](Behaviors/PhysicsCar.cpp) defines the behavior and its callback. [PhysicsVehicle](PhysicsVehicle.cpp) reads the car tables and handles the driving inputs. [PhysicsCarSystem.cpp](PhysicsCarSystem.cpp) sets the precision for real-wheel initialization and checks that the constraint solver was created. [PhysicsRayCar](PhysicsRayCar.cpp) implements the raycast vehicle, including wheel placement, per-material grip, suspension, steering forces and body countertorque. [MotionController.cpp](Behaviors/MotionController.cpp) updates each controlled body's limits and target every frame. The vehicle state occupies 0xA8 bytes on Win32. The fields at offsets 0x1C and 0x60 remain unidentified.
+
+[PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects the private IVP source files for Physics. When physics_RT already owns the IVP targets, these files compile into Physics without changing the shared archives. The real-wheel constructor creates the constraints and springs once. IVP retains their registration order when contact changes cause the simulation unit to be rebuilt. This order affects rounding when several controllers have equal priority.
+
+## Build
+
+From the NeMo2 root use the project's normal dependency setup and select `-DNEMO_MODULES=Physics`. Build target `Physics` for a loadable plugin. For a static build enable `-DNEMO_BUILD_STATIC=ON` and select `PhysicsStatic`. Choose either Physics or physics_RT for a statically linked host. Their public building block functions may have the same names.
+
+Physics has no dependency on the physics_RT plugin, manager, callbacks or snapshots. Clone this repository recursively into `Source/BuildingBlocks/Physics`. The `ivp/upstream` submodule pins IVP and its libx87 dependency. The adjacent IVP directories hold the Virtools 2.1 translation units. To use a separate IVP checkout set `-DPHYSICS_IVP_SOURCE_DIR=<path>`. Geometry and environment support were adapted from the Apache-2.0 sources in physics_RT. See [LICENSE](LICENSE).
+
+For a Virtools 2.1 host use the original Win32 SDK and a separate build directory.
+
+```powershell
+cmake -S Source/BuildingBlocks/Physics/tests/retail-host -B build/physics-vt21 -G "Visual Studio 17 2022" -A Win32 "-DSDK=C:/path/to/Virtools-SDK-2.1"
+cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog --parallel 1
+```
+
+The new plugin sources use C++98 syntax, engine containers and the global scope. The NeMo2 and IVP dependency headers require a newer compiler mode. The tested MSVC NeMo2 builds use C++17 mode.
+
+## Differential tests
+
+The reference DLL has SHA-256 `47D75B8A99D2919ADA7BAA84A4C64BD48440BE1EC9F1A7AD780D4DB4BF66BDD5`. Keep the original and candidate binaries in separate directories. Windows treats Physics.dll and physics.dll as the same filename in a single directory.
+
+Run the Win32 test executables beside compatible CK2, VxMath and CKZlib libraries. Use a separate host process for each DLL.
+
+```powershell
+.\physics_catalog.exe $reference
+.\physics_trace.exe $renderer $reference --car > original-car.trace
+.\physics_trace.exe $renderer $candidate --car > rebuilt-car.trace
+python $tests/compare.py original-car.trace rebuilt-car.trace
+```
+
+Here `$renderer` is CK2_3D.dll and `$tests` is this module's tests directory. Use PowerShell 7 for UTF-8 output. The trace files contain a decimal frame number and six hexadecimal 32-bit fields. The catalog test enumerates 29 prototypes. [CheckTrace.cmake](tests/CheckTrace.cmake) checks reference digests. Put local reference traces in `tests/fixtures/<scenario>.trace` for per-frame diagnostics.
+
+| Host argument | Fields after frame number | Status on Windows |
+| --- | --- | --- |
+| none | position XYZ, velocity XYZ | 120 frames matched |
+| `--varied` | position XYZ, velocity XYZ | 120 frames matched |
+| `--bounce` | position XYZ, velocity XYZ | 120 frames matched |
+| `--collision` | event, object order, normal Y, speed Y, point Y, frontal shock | 120 frames matched |
+| `--car` | position XYZ, speed, gear, RPM | 120 frames matched |
+| `--car-defaults` | same fields with empty configuration tables | 120 frames matched |
+| `--car-varied` | same fields with 5–29 ms steps, right turn and reverse input | 120 frames matched |
+| `--car-ground` | same fields with a fixed ground mesh | 120 frames matched |
+| `--car-contact` | same fields on a wider mesh through rollover and sustained chassis contact | 1,200 frames matched |
+
+The 120-frame ground case lets the car leave the mesh. The extended case keeps it on the surface and exercises the vehicle exception in [friction energy removal](ivp/ivp_intern/ivp_friction.cxx) and rounding in the [force actuator](ivp/ivp_controller/ivp_actuator.cxx). For manual comparison keep `car-contact` in the reference filename so that `compare.py` requires all 1,200 frames.
+
+The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace` and run `ctest --test-dir <build> -C Release -R "^physics_" --output-on-failure`. Select both dynamic modules with `"-DNEMO_MODULES=Physics;physics_RT"` to additionally check independent gravity and reset. All five car cases run by default with the other trace tests. All comparisons require exact bits. No tolerance or frame offset is applied.
+
+Use the CMake target for the NeMo2 Win32 host. A separately built x86 test harness exited before the first frame with frame pointer omission enabled. It passed with the project's `/Oy-` setting. The cause has not been isolated.
+
+The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. Windows ARM64 and the x64 static library were only compiled. Catalog equality covers the fields emitted by PhysicsCatalogTest. The original manager's complete binary layout, contact filtering, controller callbacks, debug rendering, scene loading and other platforms still require verification.
+
+## Demolition Champions replay
+
+A Win32 CK2 host loaded cars.vmo and ran the original ROMOUNT scripts for three laps at 16 ms per step. The first 900 samples per vehicle also form a separate starting test. After the start, the recorder steered the player along the track curve and the game controlled both opponents. Playback supplies the recorded inputs and controller targets. Vehicle states are sampled from the running physics simulation.
+
+The original DLL and the SDK build matched for all 12,232 frames, including all 36,696 calls to Physics Car. Each sample comprises six output fields and 18 internal fields. All checkpoints, rankings and the displayed player result matched through settlement. The game workspace holds the recording, traces and comparison commands under analysis/replay. The synthetic tests run without the game assets.
+
+[PhysicsCollisionEvent.cpp](Behaviors/PhysicsCollisionEvent.cpp) stores the iterator and output order in the behavior's local data. The inside-group option applies to a group paired with an unrestricted object. Applying it to a single vehicle paired with its group suppressed damage at frame 693 even when the vehicle traces matched.
+
+The first divergence at frame 706 came from the second body's pending angular velocity in [IVP_Friction_Solver::async_apply_impulse](ivp/ivp_intern/ivp_friction_solver.hxx). The original keeps the X and Y inertia products in x87 registers and rounds only Z to single precision before scaling by the impulse. Both [ivp_friction.cxx](ivp/ivp_intern/ivp_friction.cxx) and [ivp_friction_gaps.cxx](ivp/ivp_intern/ivp_friction_gaps.cxx) include the private solver header.
+
+## ROMOUNT replay under NeMo2
+
+[PhysicsRaceTest.cpp](tests/PhysicsRaceTest.cpp) loads CK2_3D and Physics into a fresh CKContext. It recreates the track and three vehicles from the original building block parameters. Each tick runs the manager and replays the recorded car inputs and motion targets in order. The host takes no reference trajectory as input. [CheckRace.cmake](tests/CheckRace.cmake) compares both output files after the process exits, allowing only line ending differences.
+
+Configure a desktop tests preset with `-DNEMO_MODULES=Physics -DNEMO_X87=SOFT -DPHYSICS_RACE_DIR=<absolute path to analysis/replay/romount>`. Build `physics_race` and run `ctest --test-dir <build> -C Release -R "^physics_romount$" --no-tests=error --output-on-failure`. The fixture stays in the game workspace. The other tests work without it.
+
+The replay used IVP `8d3b2f8ea686543773eda3947a7aa09e1747c6e6` and libx87 `d9a74afe1fa9fa4d82edb8625c4dadbc828ca9fc`. Windows x86 and x64, Linux x64 under WSL2, Linux ARM64 under QEMU and Android arm64-v8a under the emulator's native bridge matched every sampled word. Windows ARM64 was cross-compiled only. Neither macOS architecture was run. Game scripts and scoring were checked separately in the original Win32 host.
+
+At frame 11695 the first discrepancy on 64-bit builds was a one-ULP difference in the point-to-plane gap. [ivp_mindist_friction.cxx](ivp/ivp_intern/ivp_mindist_friction.cxx) follows the x87 evaluation order at RVA 0x37A0F through 0x37A6C. Both projections stay in registers through subtraction. Storing either projection too early changes the accumulated friction energy and the pressure at the right front wheel.

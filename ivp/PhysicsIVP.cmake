@@ -1,0 +1,44 @@
+set(_physics_units
+        ivp_intern/ivp_calc_next_psi_solver.cxx
+        ivp_intern/ivp_friction.cxx
+        ivp_intern/ivp_friction_gaps.cxx
+        ivp_intern/ivp_mindist_friction.cxx
+        ivp_physics/ivp_core.cxx
+        ivp_physics/ivp_solver_core_reaction.cxx
+        ivp_controller/ivp_actuator.cxx
+        ivp_controller/ivp_actuator_spring.cxx
+        ivp_controller/ivp_car_system.cxx
+        ivp_controller/ivp_constraint_car.cxx
+        ivp_controller/ivp_controller_motion.cxx
+        ivp_controller/ivp_car_wheel_physics.cxx
+        ivp_utility/ivu_quat.cxx
+)
+set(PHYSICS_IVP_SOURCES)
+if (TARGET ivp_physics)
+    # Leave the existing archives untouched when physics_RT is also built.
+    foreach (unit IN LISTS _physics_units)
+        list(APPEND PHYSICS_IVP_SOURCES "${CMAKE_CURRENT_LIST_DIR}/${unit}")
+    endforeach ()
+    set_source_files_properties(${PHYSICS_IVP_SOURCES} PROPERTIES COMPILE_DEFINITIONS IVP_VERSION_SDK)
+else ()
+    set(IVP_INCLUDE_QHULL ON CACHE BOOL "Include the original convex hull builder" FORCE)
+    set(IVP_REENTRANT_QHULL OFF CACHE BOOL "Use the original Ipion hull builder" FORCE)
+    add_subdirectory("${PHYSICS_IVP_SOURCE_DIR}" ivp)
+    get_filename_component(_physics_dir "${PHYSICS_IVP_SOURCE_DIR}" ABSOLUTE)
+    foreach (unit IN LISTS _physics_units)
+        if (unit MATCHES "^ivp_controller/")
+            set(_physics_target ivp_controller)
+        elseif (unit MATCHES "^ivp_utility/")
+            set(_physics_target ivp_utility)
+        else ()
+            set(_physics_target ivp_physics)
+        endif ()
+        get_target_property(_physics_sources ${_physics_target} SOURCES)
+        if (NOT "${_physics_dir}/${unit}" IN_LIST _physics_sources)
+            message(FATAL_ERROR "Missing IVP source ${unit} in ${_physics_target}")
+        endif ()
+        list(REMOVE_ITEM _physics_sources "${_physics_dir}/${unit}")
+        list(APPEND _physics_sources "${CMAKE_CURRENT_LIST_DIR}/${unit}")
+        set_property(TARGET ${_physics_target} PROPERTY SOURCES "${_physics_sources}")
+    endforeach ()
+endif ()

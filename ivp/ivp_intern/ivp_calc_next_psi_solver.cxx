@@ -1,0 +1,344 @@
+// Copyright (C) Ipion Software GmbH 1999-2000. All rights reserved.
+
+// Virtools 2.1 variant of the IVP integration unit. The car and the
+// general rigid-body path use the same rotation step in this plugin.
+#include <ivp_physics.hxx>
+
+#ifndef WIN32
+#pragma implementation "ivp_calc_next_psi_solver.hxx"
+#endif
+#include <ivp_cache_object.hxx>
+#include <ivp_calc_next_psi_solver.hxx>
+#include <ivp_controller.hxx>
+#include <ivp_core_macros.hxx>
+#include <ivp_debug_manager.hxx>
+#include <ivp_hull_manager.hxx>
+#include <ivp_hull_manager_macros.hxx>
+#include <ivp_mindist.hxx>
+#include <ivp_performancecounter.hxx>
+#include <ivu_float.hxx>
+#include <ivu_evaluation.hxx>
+#include <ivu_min_hash.hxx>
+
+IVP_DOUBLE IVP_Calc_Next_PSI_Solver::get_longest_time_step_dependent_on_rot()
+{
+    IVP_DOUBLE rot_speed_scalar = core->rot_speed.real_length() + P_DOUBLE_EPS;
+    return (MAX_OBJECT_ROT_SPEED / rot_speed_scalar);
+}
+
+/********************
+ * calculate the rotation quaternion
+ *************/
+inline void IVP_Calc_Next_PSI_Solver::calc_rotation_matrix(IVP_DOUBLE delta_sim_time, IVP_U_Quat *q_core_f_core)
+{
+    IVP_Core *pc = core;
+
+    // collision events do not want to calculate gyro effects because
+    // they are based on synchronize_with_rot_z
+    if (pc->rot_inertias_are_equal || pc->environment->get_env_state() == IVP_ES_AT)
+    {
+
+#ifdef IVP_FAST_WHEELS_ENABLED // @@@OSP
+        if (pc->car_wheel && (pc->max_surface_deviation == 0.0f))
+        {
+            calc_fast_wheel_rotation(delta_sim_time, q_core_f_core);
+        }
+        else
+#endif
+        {
+            q_core_f_core->set_fast_multiple_with_clip(&pc->rot_speed, delta_sim_time);
+        }
+
+        return;
+    }
+
+
+    IVP_DOUBLE square_rot_speed = pc->rot_speed.quad_length();
+    IVP_DOUBLE dt = delta_sim_time;
+    IVP_DOUBLE qangle = square_rot_speed * dt * dt;
+
+    // calc number of steps needed for dirty simulation
+    int steps = 1;
+    {
+        if (qangle > 0.02777777777777778)
+        {
+            steps = 1 + (int)IVP_Inline_Math::sqrtd(qangle * 144.0);
+            dt /= IVP_DOUBLE(steps);
+        }
+    }
+    /* divide matrix into small rotational matrizes,
+     * so that angle < .1f == 60 Steps per 360
+     */
+
+    q_core_f_core->set_very_fast_multiple(&pc->rot_speed, dt);
+
+    const IVP_U_Float_Point *ri = pc->get_rot_inertia();
+    const IVP_U_Float_Point *iri = pc->get_inv_rot_inertia();
+
+    IVP_Eval fp;
+    const IVP_Eval::Value step = fp(dt);
+    IVP_U_Point coefficient;
+    int axis;
+    for (axis = 0; axis < 3; ++axis)
+    {
+        int y = (axis + 1) % 3;
+        int z = (axis + 2) % 3;
+        coefficient.k[axis] = fp.store_double((fp(ri->k[y]) - fp(ri->k[z])) * fp(iri->k[axis]));
+    }
+
+    for (int i = 1;; ++i)
+    {
+        // The X and Y accelerations stay on the x87 stack until the
+        // velocity update. Only the Z acceleration is stored as a float.
+        IVP_U_Float_Point angular;
+        for (axis = 0; axis < 3; ++axis)
+        {
+            int y = (axis + 1) % 3;
+            int z = (axis + 2) % 3;
+            IVP_Eval::Value acceleration = fp(pc->rot_speed.k[y]) * fp(pc->rot_speed.k[z]) * fp(coefficient.k[axis]);
+            if (axis == 2)
+                acceleration = fp.spill_float(acceleration);
+            angular.k[axis] = fp.store_float(acceleration * step + fp(pc->rot_speed.k[axis]));
+        }
+        pc->rot_speed.set(&angular);
+        if (i >= steps)
+            break;
+        IVP_U_Quat rot_matrix;
+        rot_matrix.set_very_fast_multiple(&pc->rot_speed, dt);
+        q_core_f_core->inline_set_mult_quat(&rot_matrix, q_core_f_core);
+    }
+}
+
+void IVP_Calc_Next_PSI_Solver::calc_next_PSI_matrix(IVP_Event_Sim *event_sim, IVP_U_Vector<IVP_Hull_Manager_Base> *active_hull_managers_out)
+{
+    IVP_IF(1)
+    {
+        IVP_Debug_Manager *dm = event_sim->environment->get_debug_manager();
+        if (dm->file_out_impacts)
+        {
+            fprintf(dm->out_deb_file, "making_calc_next_psi %x at %f\n", (int)(0x0000ffff & (intp)this), core->environment->get_current_time().get_time());
+        }
+    }
+
+    if (!(core->car_wheel && (core->max_surface_deviation == 0.0f)))
+    { //@@CB
+        core->clip_velocity(&core->speed, &core->rot_speed);
+    }
+
+    IVP_Eval speed_fp;
+    core->current_speed = speed_fp.store_float(speed_fp.real_length(&core->speed));
+    // The original solver passes the time step as a float to calc_rotation_matrix.
+    IVP_FLOAT simulation_delta_time = (IVP_FLOAT)event_sim->delta_time;
+    core->i_delta_time = event_sim->i_delta_time;
+
+    IVP_U_Quat q_core_f_core;
+    this->calc_rotation_matrix(simulation_delta_time, &q_core_f_core);
+
+    { // update AT positions !!!!
+        IVP_DOUBLE d_last_time = core->environment->get_current_time() - core->time_of_last_psi;
+        core->time_of_last_psi = core->environment->get_current_time();
+        core->pos_world_f_core_last_psi.add_multiple(&core->delta_world_f_core_psis, d_last_time);
+        core->delta_world_f_core_psis.set(&core->speed);
+
+        core->q_world_f_core_last_psi = core->q_world_f_core_next_psi;
+        core->q_world_f_core_next_psi.inline_set_mult_quat(&core->q_world_f_core_next_psi, &q_core_f_core);
+        core->q_world_f_core_next_psi.fast_normize_quat();
+    }
+
+    // A temporary IVP_Core_Merged has no objects while its first matrix is
+    // calculated.
+    if (core->objects.len() > 0)
+    {
+        IVP_IF_PREFETCH_ENABLED(IVP_TRUE)
+        {
+            IVP_Real_Object *r_obj = core->objects.element_at(0);
+            IVP_Hull_Manager *h_manager_0 = r_obj->get_hull_manager();
+            h_manager_0->prefetch0_gradient();
+        }
+    }
+    calc_psi_rotation_axis(&q_core_f_core);
+
+    IVP_DOUBLE new_speed = core->max_surface_rot_speed + core->current_speed;
+    for (int c = core->objects.len() - 1; c >= 0; c--)
+    {
+        IVP_Real_Object *r_obj = core->objects.element_at(c);
+        IVP_Hull_Manager *h_manager = r_obj->get_hull_manager();
+        h_manager->increase_hull_by_x(event_sim->environment->get_current_time(), event_sim->delta_time, new_speed, core->current_speed);
+        if (h_manager->are_events_in_hull())
+        {
+            active_hull_managers_out->add(h_manager);
+        }
+    }
+}
+
+void IVP_Calc_Next_PSI_Solver::calc_psi_rotation_axis(const IVP_U_Quat *q_core_f_core)
+{
+#if IVP_ENABLE_X87_EMULATION && !defined(IVP_NO_DOUBLE)
+    IVP_Eval fp;
+    const IVP_DOUBLE components[3] = { q_core_f_core->x, q_core_f_core->y, q_core_f_core->z };
+    const IVP_Eval::Value square = fp.square<0, 1, 2>(components);
+    const IVP_DOUBLE stored_square = fp.store_double(square);
+    if (square > fp(P_DOUBLE_EPS))
+    {
+        const IVP_Eval::Value inverse = fp.isqrt(square, 3);
+        const IVP_Eval::Value angle = inverse * fp(stored_square);
+        const IVP_Eval::Value angle2 = angle * angle;
+        const IVP_Eval::Value angle3 = angle2 * angle;
+        const IVP_Eval::Value polynomial = angle3 * angle2 * fp(0.40414f) + angle3 * fp(1.0f / 6.0f) + angle;
+        const IVP_Eval::Value omega = polynomial * fp(core->i_delta_time);
+        core->abs_omega = fp.store_float(omega + omega);
+        const IVP_U_Matrix *matrix = &core->m_world_f_core_last_psi;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const IVP_Eval::Value world = axis == 0 ?
+                fp.project<false, 2, 1, 0>(matrix, components, axis) :
+                fp.spill_double(fp.project<false, 0, 2, 1>(matrix, components, axis));
+            core->rotation_axis_world_space.k[axis] = fp.store_float(world * inverse);
+        }
+    }
+    else
+    {
+        core->abs_omega = 0.0f;
+        core->rotation_axis_world_space.set(1.0f, 0.0f, 0.0f);
+    }
+    core->max_surface_rot_speed = fp.store_float(fp(core->abs_omega) * fp(core->max_surface_deviation));
+#else
+    IVP_DOUBLE qlen=q_core_f_core->x*q_core_f_core->x+q_core_f_core->y*q_core_f_core->y+q_core_f_core->z*q_core_f_core->z;
+    if(qlen>P_DOUBLE_EPS) {
+        const IVP_DOUBLE ilen=IVP_Fast_Math::isqrt(qlen,3), angle=qlen*ilen;
+        const IVP_DOUBLE a2=angle*angle, a3=angle*a2;
+        core->abs_omega=(angle+IVP_DOUBLE(1.0f/6.0f)*a3+IVP_DOUBLE(0.40414f)*a3*a2)*core->i_delta_time*2.0;
+        IVP_U_Point local,world; local.set(q_core_f_core->x,q_core_f_core->y,q_core_f_core->z);
+        core->m_world_f_core_last_psi.inline_vmult3(&local,&world);
+        core->rotation_axis_world_space.set_multiple(&world,ilen);
+    } else {
+        core->abs_omega=0.0f; core->rotation_axis_world_space.set(1.0f,0.0f,0.0f);
+    }
+    core->max_surface_rot_speed=core->max_surface_deviation*core->abs_omega;
+#endif
+}
+
+void IVP_Calc_Next_PSI_Solver::set_transformation(const IVP_U_Quat *rotation, const IVP_U_Point *position, IVP_BOOL optimize_for_repeated_calls)
+{
+    IVP_Environment *env = core->get_environment();
+    IVP_Time current_time = env->get_current_time();
+
+    env->set_current_time(current_time); // invalid all flags, all caches ....
+
+    IVP_FLOAT simulation_delta_time = current_time - core->time_of_last_psi;
+
+    // set time flags for core
+    if (simulation_delta_time >= env->get_delta_PSI_time())
+    {
+        core->i_delta_time = 1.0f / simulation_delta_time;
+    }
+    else
+    {
+        simulation_delta_time = env->get_delta_PSI_time();
+        core->i_delta_time = env->get_inv_delta_PSI_time(); // infinit
+    }
+
+    IVP_FLOAT moved_distance_val;
+
+    // set speed values for collision detection
+    core->time_of_last_psi = current_time;
+
+    core->q_world_f_core_next_psi = *rotation;
+
+    IVP_U_Quat q_core_f_core;
+    q_core_f_core.set_invert_mult(&core->q_world_f_core_last_psi, &core->q_world_f_core_next_psi);
+    core->q_world_f_core_last_psi = *rotation;
+
+    core->time_of_last_psi = env->get_old_time_of_last_PSI();
+
+    IVP_U_Point moved_distance;
+    moved_distance.subtract(position, &core->pos_world_f_core_last_psi);
+    moved_distance_val = moved_distance.real_length();
+    core->pos_world_f_core_last_psi.set(position);
+    core->delta_world_f_core_psis.set_to_zero();
+    core->speed.set_to_zero();
+
+    // update redundant m_world_f_core
+    core->m_world_f_core_last_psi.get_position()->set(position);
+    rotation->set_matrix(&core->m_world_f_core_last_psi);
+
+    // set some speed values so there will be some speed values for hull conversion
+    if (optimize_for_repeated_calls)
+    {
+        core->current_speed = moved_distance_val * core->i_delta_time; // simulate speed
+        this->calc_psi_rotation_axis(&q_core_f_core);
+    }
+    else
+    {
+        core->current_speed = 0.0f;
+        q_core_f_core.init();
+        this->calc_psi_rotation_axis(&q_core_f_core);
+    }
+
+    // do collision checking
+    // calc rotation axis in world space and rotation speed. using quaternions
+    IVP_DOUBLE diff = core->max_surface_rot_speed * simulation_delta_time + moved_distance_val;
+
+    for (int c = core->objects.len() - 1; c >= 0; c--)
+    {
+        IVP_Real_Object *r_obj = core->objects.element_at(c);
+
+        IVP_Hull_Manager *h_manager = r_obj->get_hull_manager();
+        h_manager->jump_add_hull(diff, moved_distance_val);
+
+        if (!IVP_MTIS_SIMULATED(r_obj->get_movement_state()))
+        {
+            // invalid caches
+            IVP_Cache_Object_Manager::invalid_cache_object(r_obj);
+            r_obj->recalc_exact_mindists_of_object();
+            r_obj->recalc_invalid_mindists_of_object();
+        }
+
+        if (!optimize_for_repeated_calls)
+        {
+            env->get_mindist_manager()->recheck_ov_element(r_obj);
+        }
+
+        h_manager->check_hull_synapses(env);
+        h_manager->check_for_reset();
+    }
+
+    // reset speed values
+    core->current_speed = 0.0f;
+    core->abs_omega = 0.0f;
+    core->max_surface_rot_speed = 0.0f;
+}
+
+void IVP_Calc_Next_PSI_Solver::commit_all_calc_next_PSI_matrix(
+    IVP_Environment *env, IVP_U_Vector<IVP_Core> *cores, IVP_U_Vector<IVP_Hull_Manager_Base> *active)
+{
+    IVP_Event_Sim es(env, env->get_delta_PSI_time());
+    for (int i = cores->len() - 1; i >= 0; --i)
+    {
+        IVP_Calc_Next_PSI_Solver solver(cores->element_at(i));
+        solver.calc_next_PSI_matrix(&es, active);
+    }
+}
+
+void IVP_Calc_Next_PSI_Solver::commit_one_hull_manager(
+    IVP_Environment *env, IVP_U_Vector<IVP_Hull_Manager_Base> *active)
+{
+    IVP_ASSERT(active->len() <= 1);
+    if (active->len())
+    {
+        IVP_Hull_Manager *manager = (IVP_Hull_Manager *)active->element_at(0);
+        manager->check_hull_synapses(env);
+        manager->check_for_reset();
+    }
+}
+
+void IVP_Calc_Next_PSI_Solver::commit_all_hull_managers(
+    IVP_Environment *env, IVP_U_Vector<IVP_Hull_Manager_Base> *active)
+{
+    for (int i = active->len() - 1; i >= 0; --i)
+    {
+        IVP_Hull_Manager *manager = (IVP_Hull_Manager *)active->element_at(i);
+        manager->check_hull_synapses(env);
+        manager->check_for_reset();
+    }
+}

@@ -1,0 +1,4 @@
+[submodule "ivp/upstream"]
+	path = ivp/upstream
+	url = https://github.com/doyaGu/ivp.git
+	branch = master

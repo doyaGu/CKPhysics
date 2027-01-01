@@ -1,0 +1,382 @@
+#ifdef _WIN32
+#include <windows.h>
+#endif
+#include "CKAll.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void check(bool ok, const char *stage)
+{
+    if (!ok)
+    {
+        fprintf(stderr, "failed at %s\n", stage);
+        exit(2);
+    }
+}
+static CKBehavior *block(CKContext *ctx, CKBeObject *owner, CKGUID g)
+{
+    CKBehaviorPrototype *p = CKGetPrototypeFromGuid(g);
+    check(p != NULL, "prototype");
+    CKBehavior *b = static_cast<CKBehavior *>(ctx->CreateObject(CKCID_BEHAVIOR, p->GetName()));
+    check(b && b->InitFromGuid(g) == CK_OK, "instantiate");
+    for (int i = 0; i < p->GetInParameterCount(); ++i)
+    {
+        CKPARAMETER_DESC *d = p->GetInParameterList()[i];
+        CKParameterLocal *s = ctx->CreateCKParameterLocal(d->Name, d->Guid);
+        check(s && b->GetInputParameter(i)->SetDirectSource(s) == CK_OK, "bind");
+        if (d->DefaultValueString)
+            s->SetStringValue(d->DefaultValueString);
+    }
+    check(b->SetOwner(owner, FALSE) == CK_OK, "owner");
+    return b;
+}
+static void run(CKContext *ctx, CKBehavior *b)
+{
+    CKBehaviorContext c;
+    memset(&c, 0, sizeof(c));
+    c.Behavior = b;
+    c.Context = ctx;
+    c.DeltaTime = 16;
+    c.TimeManager = ctx->GetTimeManager();
+    c.ParameterManager = ctx->GetParameterManager();
+    b->ActivateInput(0, TRUE);
+    check(b->GetFunction()(c) == CKBR_OK, b->GetName());
+}
+static unsigned bits(float f)
+{
+    unsigned out;
+    memcpy(&out, &f, 4);
+    return out;
+}
+// Minimal four-wheel rig. Exercise the plugin's own car construction and controls.
+static CK3dEntity *box(CKContext *ctx, char *name, float x, float y, float z)
+{
+    CK3dEntity *e = static_cast<CK3dEntity *>(ctx->CreateObject(CKCID_3DOBJECT, name));
+    CKMesh *mesh = static_cast<CKMesh *>(ctx->CreateObject(CKCID_MESH, name));
+    check(mesh && e && mesh->SetVertexCount(8), "car mesh");
+    for (int i = 0; i < 8; ++i)
+    {
+        VxVector v(i & 1 ? x : -x, i & 2 ? y : -y, i & 4 ? z : -z);
+        mesh->SetVertexPosition(i, &v);
+    }
+    int faces[][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4},
+                      {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {4, 6, 2}, {1, 3, 5}, {3, 7, 5}};
+    mesh->SetFaceCount(12);
+    for (int i = 0; i < 12; ++i)
+        mesh->SetFaceVertexIndex(i, faces[i][0], faces[i][1], faces[i][2]);
+    mesh->VertexMove();
+    e->SetCurrentMesh(mesh);
+    return e;
+}
+static void BindCarParameters(CKContext *ctx, CKBehavior *car, int port, int rows, int cols, float *values)
+{
+    CKDataArray *arr = static_cast<CKDataArray *>(ctx->CreateObject(CKCID_DATAARRAY, "settings"));
+    check(arr != NULL, "car data");
+    for (int j = 0; j < cols; ++j)
+    {
+        char name[16];
+        snprintf(name, sizeof(name), "c%d", j);
+        bool vec = port == 0 && j >= 4 && j <= 6;
+        arr->InsertColumn(-1, vec ? CKARRAYTYPE_PARAMETER : CKARRAYTYPE_FLOAT, name,
+                          vec ? CKPGUID_VECTOR : CKGUID(0, 0));
+    }
+    check(arr->GetColumnCount() == cols, "car columns");
+    for (int i = 0; i < rows; ++i)
+    {
+        arr->AddRow();
+        for (int j = 0; j < cols; ++j)
+        {
+            float value = values[i * cols + j];
+            if (port == 0 && j >= 4 && j <= 6)
+            {
+                VxVector v(value, value, value);
+                if (j == 6)
+                    v = VxVector(0, value, 0);
+                arr->SetElementValue(i, j, &v, sizeof(v));
+            }
+            else
+                arr->SetElementValue(i, j, &value, sizeof(value));
+        }
+    }
+    CK_ID id = arr->GetID();
+    car->GetInputParameter(port)->GetRealSource()->SetValue(&id);
+}
+static void CreateGround(CKContext *ctx, float extent)
+{
+    char groundName[] = "ground";
+    CK3dEntity *floor = box(ctx, groundName, extent, .5f, extent);
+    VxVector groundPosition(0, -1.5f, 0);
+    floor->SetPosition(&groundPosition);
+    CKBehavior *ground = block(ctx, floor, CKGUID(0x210657D4, 0x52BE1084));
+    int one = 1;
+    ground->GetInputParameter(0)->GetRealSource()->SetValue(&one);
+    ground->GetInputParameter(10)->GetRealSource()->SetStringValue("Ground");
+    CK_ID meshId = floor->GetCurrentMesh()->GetID();
+    ground->GetInputParameter(11)->GetRealSource()->SetValue(&meshId);
+    run(ctx, ground);
+}
+
+static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames)
+{
+    char name[] = "body";
+    CK3dEntity *chassis = box(ctx, name, .8f, .25f, 1.8f);
+    char labels[][10] = {"wheel_FL", "wheel_FR", "wheel_BL", "wheel_BR"};
+    for (int i = 0; i < 4; ++i)
+    {
+        CK3dEntity *wheel = box(ctx, labels[i], .15f, .32f, .32f);
+        wheel->SetParent(chassis);
+        VxVector p(i % 2 ? .9f : -.9f, -.3f, i < 2 ? 1.2f : -1.2f);
+        wheel->SetPosition(&p, chassis);
+    }
+    CKBehavior *car = block(ctx, chassis, CKGUID(0x1B744037, 0x7F455BFF));
+    car->SetVersion(0x30000);
+    void *state = NULL;
+    car->GetLocalParameterValue(0, &state);
+    if (!state)
+        car->CallCallbackFunction(CKM_BEHAVIORATTACH);
+
+    float body[] = {1.6f, .8f, .3f, .2f, .1f, 1, -.2f, .4f, 1, 10, -.2f, .5f, .3f, .5f, 0, 20};
+    float axle[] = {.08f, 2.2f, .2f, .01f, .02f, 1, 70, 5, .9f, 6, 15,
+                    .08f, 1.6f, .2f, .01f, .02f, 1, 70, 5, .9f, 6, 3};
+    float engine[] = {.5f, 100000, 1, 7, 1500, 8200, .6f, 250, 1.5f, 2, 3.5f, 2.7f, 2.2f, 1.6f, 1};
+    BindCarParameters(ctx, car, 0, 1, defaults ? 0 : 16, body);
+    BindCarParameters(ctx, car, 1, 2, defaults ? 0 : 11, axle);
+    BindCarParameters(ctx, car, 2, 1, defaults ? 0 : 15, engine);
+    CKBehaviorContext c;
+    memset(&c, 0, sizeof(c));
+    c.Context = ctx;
+    c.Behavior = car;
+    c.DeltaTime = 16;
+    c.TimeManager = ctx->GetTimeManager();
+    m->OnCKPlay();
+    run(ctx, block(ctx, chassis, CKGUID(0x38A15C52, 0x581B7B9E)));
+    if (groundExtent > 0.0f)
+        CreateGround(ctx, groundExtent);
+    car->ActivateInput(0, TRUE);
+    for (int i = 0; i < frames; ++i)
+    {
+        c.DeltaTime = varied ? float(5 + (i * 7) % 25) : 16.0f;
+        c.TimeManager->SetLastDeltaTime(c.DeltaTime);
+        car->ActivateInput(varied && i >= 80 ? 3 : 2, TRUE);
+        if (i >= 20 && i < 50)
+            car->ActivateInput(varied ? 5 : 4, TRUE);
+        int result = car->GetFunction()(c);
+        if (result != CKBR_ACTIVATENEXTFRAME)
+        {
+            CKAttributeType attr = ctx->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+            fprintf(stderr, "car frame %d result %d created %d\n", i, result,
+                    ctx->GetAttributeManager()->GetGlobalAttributeListPtr(attr).Size());
+        }
+        check(result == CKBR_ACTIVATENEXTFRAME, "car active");
+        m->PreProcess();
+        VxVector p;
+        chassis->GetPosition(&p);
+        int gear = 0;
+        float speed = 0, rpm = 0;
+        car->GetOutputParameterValue(0, &speed);
+        car->GetOutputParameterValue(1, &gear);
+        car->GetOutputParameterValue(2, &rpm);
+        printf("%d\t%08x\t%08x\t%08x\t%08x\t%08x\t%08x\n", i, bits(p.x), bits(p.y), bits(p.z), bits(speed), gear,
+               bits(rpm));
+    }
+    car->ActivateInput(1, TRUE);
+    check(car->GetFunction()(c) == CKBR_OK, "car off");
+}
+
+int main(int argc, char **argv)
+{
+#if defined(_WIN32)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
+    setvbuf(stdout, NULL, _IONBF, 0);
+    const bool collision = argc > 1 && !strcmp(argv[argc - 1], "--collision");
+    const bool bounce = collision || argc > 1 && !strcmp(argv[argc - 1], "--bounce");
+    const bool varied = argc > 1 && !strcmp(argv[argc - 1], "--varied");
+    const bool defaults = argc > 1 && !strcmp(argv[argc - 1], "--car-defaults");
+    const bool variedCar = argc > 1 && !strcmp(argv[argc - 1], "--car-varied");
+    const bool groundCar = argc > 1 && !strcmp(argv[argc - 1], "--car-ground");
+    const bool contactCar = argc > 1 && !strcmp(argv[argc - 1], "--car-contact");
+    const bool vehicle =
+        defaults || variedCar || groundCar || contactCar || (argc > 1 && !strcmp(argv[argc - 1], "--car"));
+    if (bounce || varied || vehicle)
+        --argc;
+    if (argc < 3)
+        return 1;
+    check(CKStartUp() == CK_OK, "startup");
+    for (int i = 1; i < argc; ++i)
+        check(CKGetPluginManager()->RegisterPlugin(argv[i]) == CK_OK, argv[i]);
+    CKContext *ctx = NULL;
+    check(CKCreateContext(&ctx, NULL, 0, 0) == CK_OK && ctx, "context");
+    CKBaseManager *m = ctx->GetManagerByGuid(CKGUID(0x02b90b3d, 0x518d34df));
+    check(m != NULL, "manager");
+    CKBaseManager *rt = ctx->GetManagerByGuid(CKGUID(0x6BED328B, 0x141F5148));
+    if (argc > 3)
+        check(rt && rt != m, "independent managers");
+    fprintf(stderr, "managers ready\n");
+    if (vehicle)
+    {
+        // Keep the overturned chassis on the mesh through the low-speed friction phase.
+        float extent = contactCar ? 500.0f : (groundCar ? 25.0f : 0.0f);
+        drive(ctx, m, defaults, variedCar, extent, contactCar ? 1200 : 120);
+        m->OnCKPostReset();
+        CKCloseContext(ctx);
+        CKShutdown();
+        return 0;
+    }
+    CK3dEntity *e = static_cast<CK3dEntity *>(ctx->CreateObject(CKCID_3DOBJECT, "ball"));
+    check(e != NULL, "3D entity");
+    CKBehavior *globals = block(ctx, e, CKGUID(0x38A15C52, 0x581B7B9E));
+    CKBehavior *create = block(ctx, e, CKGUID(0x210657D4, 0x52BE1084));
+    CKBehavior *speed = block(ctx, e, CKGUID(0x1D8247D7, 0x337C720B));
+    CKBehavior *impulse = block(ctx, e, CKGUID(0x6FD01A14, 0x5B700E34));
+    CKBehavior *remove = block(ctx, e, CKGUID(0x342E1060, 0x589765A3));
+    int zero = 0, options = 3;
+    create->SetLocalParameterValue(0, &zero);
+    create->SetLocalParameterValue(1, &zero);
+    create->SetLocalParameterValue(2, &options);
+    create->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+    check(create->GetInputParameterCount() == 12, "ball ports");
+    CKParameterLocal *radius = ctx->CreateCKParameterLocal("Radius", CKPGUID_FLOAT);
+    float r = 1.f;
+    radius->SetValue(&r);
+    create->GetInputParameter(11)->SetDirectSource(radius);
+    create->GetInputParameter(10)->GetRealSource()->SetStringValue("Ball");
+    fprintf(stderr, "blocks ready\n");
+    check(m->GetValidFunctionsMask() == 0x8201e5, "manager callbacks");
+    m->OnCKPlay();
+    run(ctx, globals);
+    run(ctx, create);
+    CKBehavior *event = NULL;
+    int collisions = 0;
+    if (bounce)
+    {
+        CK3dEntity *base = static_cast<CK3dEntity *>(ctx->CreateObject(CKCID_3DOBJECT, "fixed"));
+        VxVector pos(0, -3, 0);
+        base->SetPosition(&pos);
+        CKBehavior *fixed = block(ctx, base, CKGUID(0x210657D4, 0x52BE1084));
+        fixed->SetLocalParameterValue(0, &zero);
+        fixed->SetLocalParameterValue(1, &zero);
+        fixed->SetLocalParameterValue(2, &options);
+        fixed->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        int one = 1;
+        fixed->GetInputParameter(0)->GetRealSource()->SetValue(&one);
+        fixed->GetInputParameter(11)->SetDirectSource(radius);
+        fixed->GetInputParameter(10)->GetRealSource()->SetStringValue("Fixed");
+        run(ctx, fixed);
+        if (collision)
+        {
+            ctx->GetTimeManager()->OnCKPlay();
+            event = block(ctx, e, CKGUID(0x655645E2, 0x003F6620));
+            void *state = NULL;
+            event->GetLocalParameterValue(0, &state);
+            if (!state)
+                event->CallCallbackFunction(CKM_BEHAVIORATTACH);
+            event->SetLocalParameterValue(1, &one);
+            event->SetLocalParameterValue(2, &one);
+            CK_ID first = e->GetID(), second = base->GetID();
+            event->GetInputParameter(0)->GetRealSource()->SetValue(&first);
+            event->GetInputParameter(1)->GetRealSource()->SetValue(&second);
+        }
+    }
+    if (varied)
+    {
+        VxVector v(1, 2, -3);
+        impulse->GetInputParameter(2)->GetRealSource()->SetValue(&v);
+        int mode = 4;
+        impulse->SetLocalParameterValue(0, &mode);
+        float hz = 120.f;
+        globals->GetInputParameter(2)->GetRealSource()->SetValue(&hz);
+        run(ctx, globals);
+    }
+    fprintf(stderr, "physicalized\n");
+    CK3dEntity *other = NULL;
+    if (rt)
+    {
+        rt->OnCKPlay();
+        other = static_cast<CK3dEntity *>(ctx->CreateObject(CKCID_3DOBJECT, "RT ball"));
+        check(other != NULL, "RT entity");
+        CKBehavior *g = block(ctx, other, CKGUID(0x72af347c, 0x03da71e1));
+        CKBehavior *physicalize = block(ctx, other, CKGUID(0x7522370e, 0x37ec15ec));
+        VxVector gravity(0, 4, 0), center(0, 0, 0);
+        g->GetInputParameter(0)->GetRealSource()->SetValue(&gravity);
+        run(ctx, g);
+        int one = 1;
+        physicalize->SetLocalParameterValue(0, &zero);
+        physicalize->SetLocalParameterValue(1, &one);
+        physicalize->SetLocalParameterValue(2, &zero);
+        physicalize->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        check(physicalize->GetInputParameterCount() == 13, "RT ports");
+        CKParameterLocal *point = ctx->CreateCKParameterLocal("center", CKPGUID_VECTOR);
+        point->SetValue(&center);
+        physicalize->GetInputParameter(11)->SetDirectSource(point);
+        physicalize->GetInputParameter(12)->SetDirectSource(radius);
+        physicalize->GetInputParameter(10)->GetRealSource()->SetStringValue("Ball");
+        run(ctx, physicalize);
+    }
+    for (int i = 0; i < 120; ++i)
+    {
+        if (collision)
+            ctx->GetTimeManager()->PreProcess();
+        ctx->GetTimeManager()->SetLastDeltaTime(varied ? float(5 + (i * 7) % 25) : 16.f);
+        if (!bounce && (i == 10 || (varied && i == 46)))
+            run(ctx, impulse);
+        if (rt && i < 50)
+            rt->PostProcess();
+        if (rt && i == 50)
+        {
+            VxVector otherPos(0, 0, 0);
+            other->GetPosition(&otherPos);
+            check(otherPos.y > 0 && otherPos.z == 0, "RT gravity and impulse isolation");
+            rt->OnCKPostReset();
+        }
+        if (m->GetValidFunctionsMask() & CKMANAGER_FUNC_PreProcess)
+            m->PreProcess();
+        if (m->GetValidFunctionsMask() & CKMANAGER_FUNC_PostProcess)
+            m->PostProcess();
+        run(ctx, speed);
+        VxVector p(0, 0, 0), v(0, 0, 0);
+        e->GetPosition(&p);
+        speed->GetOutputParameterValue(0, &v);
+        if (event)
+        {
+            event->ActivateOutput(0, FALSE);
+            event->ActivateOutput(1, FALSE);
+            run(ctx, event);
+            VxVector normal(0, 0, 0), speedAtContact(0, 0, 0), contact(0, 0, 0);
+            float shock = 0;
+            int hit = event->IsOutputActive(1) ? 1 : 0;
+            int order = 0;
+            if (hit)
+            {
+                ++collisions;
+                order = event->GetOutputParameterObject(0) == e ? 1 : 2;
+                event->GetOutputParameterValue(2, &normal);
+                event->GetOutputParameterValue(3, &speedAtContact);
+                event->GetOutputParameterValue(4, &contact);
+                event->GetOutputParameterValue(5, &shock);
+            }
+            printf("%d\t%08x\t%08x\t%08x\t%08x\t%08x\t%08x\n", i, hit, order, bits(normal.y), bits(speedAtContact.y),
+                   bits(contact.y), bits(shock));
+        }
+        else
+            printf("%d\t%08x\t%08x\t%08x\t%08x\t%08x\t%08x\n", i, bits(p.x), bits(p.y), bits(p.z), bits(v.x), bits(v.y),
+                   bits(v.z));
+        if (i == 119)
+        {
+            if (bounce)
+                check(p.y < -.5f && p.y > -1.5f, "sphere contact");
+            else if (varied)
+                check(p.x > 0 && v.z < 0, "variable steps");
+            else
+                check(p.y < 0 && v.y < 0 && v.z > 0, "gravity and impulse");
+        }
+    }
+    if (collision)
+        check(collisions > 0, "collision events");
+    run(ctx, remove);
+    m->OnCKPostReset();
+    CKCloseContext(ctx);
+    CKShutdown();
+    return 0;
+}

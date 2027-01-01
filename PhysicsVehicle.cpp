@@ -1,0 +1,479 @@
+#include "PhysicsVehicle.h"
+#include "Convert.h"
+#include "PhysicsCarSystem.h"
+#include "PhysicsRayCar.h"
+#include "VxScalar.h"
+#include <stdio.h>
+#include <math.h>
+#include <string.h>
+
+void CKPhysicsManager::StopCars(CK_ID id)
+{
+    for (PhysicsVehicleTable::Iterator it = m_Cars.Begin(); it != m_Cars.End();)
+    {
+        PhysicsVehicle *car = *it;
+        if (it.GetKey() == id)
+        {
+            delete car;
+            it = m_Cars.Remove(it);
+            continue;
+        }
+        CK3dEntity *body = car->m_Chassis ? (CK3dEntity *)car->m_Chassis->client_data : NULL;
+        bool stop = !id || (body && body->GetID() == id);
+        for (int i = 0; i < 4; ++i)
+            if (car->m_Wheels[i] && car->m_Wheels[i]->GetID() == id)
+                stop = true;
+        if (stop)
+            car->Reset();
+        ++it;
+    }
+}
+
+void CKPhysicsManager::DeleteCars()
+{
+    for (PhysicsVehicleTable::Iterator it = m_Cars.Begin(); it != m_Cars.End(); ++it)
+        delete *it;
+    m_Cars.Clear();
+}
+
+// CK parameter columns can contain vectors as well as scalars.
+template <class T> static T ReadCarValue(CKDataArray *data, int row, int col, T fallback)
+{
+    if (!data || row >= data->GetRowCount() || col >= data->GetColumnCount())
+        return fallback;
+    CK_ARRAYTYPE type = data->GetColumnType(col);
+    if (type == CKARRAYTYPE_PARAMETER)
+    {
+        if (!data->GetElement(row, col))
+            return fallback;
+        CKParameter *p = reinterpret_cast<CKParameter *>(*data->GetElement(row, col));
+        if (!p || p->GetDataSize() != sizeof(T))
+            return fallback;
+    }
+    else if (type != CKARRAYTYPE_FLOAT || sizeof(T) != sizeof(float))
+        return fallback;
+    data->GetElementValue(row, col, &fallback);
+    return fallback;
+}
+
+static CKDataArray *CarArray(CKBehavior *beh, int i)
+{
+    return (CKDataArray *)(beh->GetInputParameterObject(i));
+}
+
+static bool CarActive(CKBehavior *beh, int i)
+{
+    return i < beh->GetInputCount() && beh->IsInputActive(i);
+}
+
+static IVP_Real_Object *BuildCarPart(CKPhysicsManager *world, CKDataArray *chassis, CKDataArray *axles, char *group,
+                                     XArray<CK3dEntity *> &built, CK3dEntity *obj, int index, float radius,
+                                     CKBOOL fixed)
+{
+
+    if (IVP_Real_Object *existing = world->GetBody(obj))
+        return existing;
+    bool wheel = index >= 0;
+    CKDataArray *table = wheel ? axles : chassis;
+    int row = wheel ? index / 2 : 0;
+    CKMesh *mesh = obj->GetCurrentMesh();
+    if (!wheel && !mesh)
+        return NULL;
+    VxVector center(0, 0, 0);
+    VxVector shift = wheel ? center : ReadCarValue(chassis, 0, 6, VxVector(0, -.3f, 0));
+    float damp = ReadCarValue(axles, row, 4, .02f);
+    float inertia = ReadCarValue(axles, row, 5, row ? 1.7f : .9f);
+    VxVector rotation = wheel ? VxVector(damp, damp, damp) : ReadCarValue(chassis, 0, 4, VxVector(.1f, .1f, .1f));
+    VxVector factor = wheel ? VxVector(inertia, inertia, inertia) : ReadCarValue(chassis, 0, 5, VxVector(1, 1, 1));
+    IVP_Material_Simple *m = new IVP_Material_Simple(ReadCarValue(table, row, 1, wheel ? 2.5f : .4f),
+                                                     ReadCarValue(table, row, 2, wheel ? .2f : 1.0f));
+    char surface[48];
+    sprintf(surface, "car_%u", (unsigned int)obj->GetID());
+    int result = world->CreatePhysicsObjectOnParameters(
+        obj, wheel ? 0 : 1, &mesh, wheel, 0, NULL, radius, surface, wheel ? NULL : &shift, fixed, m,
+        ReadCarValue(table, row, 0, wheel ? .1f : .6f), group, FALSE, TRUE,
+        ReadCarValue(table, row, 3, wheel ? 0.0f : .1f), rotation, factor, FALSE);
+    if (result != CK_OK)
+    {
+        delete m;
+        return NULL;
+    }
+    built.PushBack(obj);
+    return world->GetBody(obj);
+}
+
+int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
+{
+    CKBehavior *beh = behcontext.Behavior;
+    CKContext *context = behcontext.Context;
+
+    CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
+    if (!man)
+        return CKBR_GENERICERROR;
+    man->EnsureEnvironment();
+    if (!man->GetEnvironment())
+        return CKBR_GENERICERROR;
+
+    int carSettings = 0;
+    beh->GetLocalParameterValue(1, &carSettings);
+
+    CK3dEntity *e = (CK3dEntity *)(beh->GetOwner());
+    if (!e)
+        return CKBR_OWNERERROR;
+
+    if (beh->IsInputActive(1))
+    {
+        beh->ActivateInput(1, FALSE);
+        CK3dEntity *wheels[4];
+        memcpy(wheels, m_Wheels, sizeof(wheels));
+        Reset();
+        int mask = 3;
+        beh->GetInputParameterValue(3, &mask);
+        if (mask & 1)
+            man->RemoveBody(e);
+        if (mask & 2)
+            for (int i = 0; i < 4; ++i)
+                if (wheels[i])
+                    man->RemoveBody(wheels[i]);
+        beh->ActivateOutput(1, TRUE);
+        return CKBR_OK;
+    }
+    int flags = carSettings;
+    if (beh->IsInputActive(0))
+    {
+        beh->ActivateInput(0, FALSE);
+        if (!m_CarSystem)
+        {
+            CKDataArray *engine = CarArray(beh, 2);
+            CKDataArray *chassis = CarArray(beh, 0), *axles = CarArray(beh, 1);
+            if (!chassis || !axles || !engine)
+                return CKBR_OK;
+            m_PhysicsManager = man;
+            m_Mass = ReadCarValue(chassis, 0, 0, .6f);
+            m_DownForce = ReadCarValue(chassis, 0, 9, -.5f);
+            m_AirSteering = ReadCarValue(chassis, 0, 11, 2.5f);
+            m_TiltCos = (float)cos(ReadCarValue(chassis, 0, 12, .45f));
+            m_AirRotation = ReadCarValue(chassis, 0, 13, 12.5f);
+            m_AirDamping = ReadCarValue(chassis, 0, 14, 15.0f);
+            float airSpeed = ReadCarValue(chassis, 0, 15, 10.0f);
+            m_AirSpeedSquared = airSpeed * airSpeed;
+            m_WheelMass[0] = ReadCarValue(axles, 0, 0, .1f);
+            m_WheelMass[1] = ReadCarValue(axles, 1, 0, .1f);
+            m_SteeringLimit = ReadCarValue(engine, 0, 0, .7f);
+            m_SteeringSpeed = ReadCarValue(engine, 0, 1, 30.0f);
+            m_SteeringRate = ReadCarValue(engine, 0, 2, .0015f);
+            m_EnginePower = ReadCarValue(engine, 0, 3, .12f);
+            m_MinRPM = ReadCarValue(engine, 0, 4, 1500.0f);
+            m_MaxRPM = ReadCarValue(engine, 0, 5, 4000.0f);
+            m_FrontDrive = ReadCarValue(engine, 0, 6, .2f);
+            m_MaxSpeed = ReadCarValue(engine, 0, 7, 180.0f);
+            m_BrakeForce[0] = ReadCarValue(engine, 0, 8, .5f);
+            m_BrakeForce[1] = ReadCarValue(engine, 0, 9, 1.5f);
+            const float ratios[5] = {3.8f, 2.2f, 1.3f, 1.0f, .8f};
+            for (int i = 0; i < 5; ++i)
+                m_GearRatio[i] = ReadCarValue(engine, 0, 10 + i, ratios[i]);
+            m_Steering = 0;
+            m_Gear = 0;
+            m_Handbrake = FALSE;
+            m_Analog = flags & 1;
+            m_Raycast = flags & 2;
+            m_Ackerman = flags & 4;
+            m_Manual = beh->GetVersion() <= 0x10000 ? TRUE : flags & 8;
+            m_ControlIndex = beh->GetVersion() >= 0x30000 ? 5 : 4;
+
+            CK3dEntity *wheels[4] = {NULL, NULL, NULL, NULL};
+            const char *labels[] = {"FL", "FR", "BL", "BR"};
+            for (int i = 0; i < e->GetChildrenCount(); ++i)
+            {
+                CK3dEntity *child = e->GetChild(i);
+                if (!child || !child->GetName())
+                    continue;
+                for (int j = 0; j < 4; ++j)
+                    if (strstr(child->GetName(), labels[j]))
+                        wheels[j] = child;
+            }
+            for (int n = 0; n < 4; ++n)
+                if (!wheels[n])
+                    return CKBR_GENERICERROR;
+            IVP_Template_Car_System t(4, 2);
+            char group[24];
+            sprintf(group, "%u", (unsigned int)e->GetID());
+            XArray<CK3dEntity *> built;
+
+            t.car_body = BuildCarPart(man, chassis, axles, group, built, e, -1, 0, FALSE);
+            if (!t.car_body)
+                return CKBR_OWNERERROR;
+            m_Chassis = t.car_body;
+            t.body_counter_torque_factor = ReadCarValue(chassis, 0, 7, .03f);
+            t.fast_turn_factor = 1.0f;
+            const VxScalarContext math;
+            const IVP_U_Point *g = man->GetEnvironment()->get_gravity();
+            VxScalar magnitude =
+                (math.Load(g->k[0]) * g->k[0] + math.Load(g->k[1]) * g->k[1] + math.Load(g->k[2]) * g->k[2])
+                    .SquareRoot();
+            t.extra_gravity_force_value = (magnitude * m_Mass * ReadCarValue(chassis, 0, 8, -.2f)).ToFloat();
+            t.body_down_force_vertical_offset = ReadCarValue(chassis, 0, 10, -.2f);
+            for (int i = 0; i < 4; ++i)
+            {
+                CK3dEntity *w = wheels[i];
+                m_Wheels[i] = w;
+                VxVector local;
+                VxVector scale = PhysicsScale(w);
+                w->GetPosition(&local, e);
+                float radius = fabsf(w->GetBoundingBox(TRUE).Min.y) * scale.y;
+                t.wheel_radius[i] = radius;
+                t.car_wheel[i] =
+                    radius <= 0 ? NULL : BuildCarPart(man, chassis, axles, group, built, w, i, radius, flags & 2);
+                if (radius <= 0 || !t.car_wheel[i])
+                {
+                    Reset();
+                    for (int n = 0; n < built.Size(); ++n)
+                        man->RemoveBody(built[n]);
+                    return CKBR_GENERICERROR;
+                }
+                const VxVector &s = man->GetPhysicsObject(e)->m_WorldScale;
+                t.wheel_pos_Bos[i].set(local.x * s.x, local.y * s.y, local.z * s.z);
+                t.trace_pos_Bos[i] = t.wheel_pos_Bos[i];
+                int row = i / 2;
+                t.friction_of_wheel[i] = ReadCarValue(axles, row, 1, 2.5f);
+                t.spring_constant[i] = ReadCarValue(axles, row, 6, row ? 10.0f : 14.0f);
+                t.spring_dampening[i] = ReadCarValue(axles, row, 7, row ? 3.0f : 5.0f);
+                t.spring_dampening_compression[i] = ReadCarValue(axles, row, 8, .2f);
+                t.max_body_force[i] = ReadCarValue(axles, row, 9, 6.0f);
+                t.stabilizer_constant[row] = ReadCarValue(axles, row, 10, row ? 3.f : 15.f);
+                if (i < 2)
+                    t.wheel_max_rotation_speed[i] = (math.Load(m_MaxSpeed) * .4458333333333333 / radius).ToFloat();
+                if (i == 2)
+                    m_Radius = radius;
+            }
+            if (flags & 2)
+                m_CarSystem = new PhysicsRayCar(man, &t);
+            else
+                m_CarSystem = CreateCarSystem(man->GetEnvironment(), &t);
+
+            if (!m_CarSystem)
+            {
+                Reset();
+                for (int n = 0; n < built.Size(); ++n)
+                    man->RemoveBody(built[n]);
+                return CKBR_GENERICERROR;
+            }
+            beh->ActivateOutput(0, TRUE);
+        }
+    }
+    if (!m_CarSystem)
+        return CKBR_OK;
+    Update(behcontext);
+    m_Chassis->ensure_in_simulation();
+    return CKBR_ACTIVATENEXTFRAME;
+}
+
+void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
+{
+    CKBehavior *beh = behcontext.Behavior;
+    const VxScalarContext math;
+    int offset = m_ControlIndex;
+    float speed = (float)m_CarSystem->get_body_speed(IVP_INDEX_Z);
+    beh->SetOutputParameterValue(0, &speed);
+    float turn = 0.0f, drive = 0.0f;
+    if (m_Analog)
+    {
+        beh->GetInputParameterValue(offset + 1, &turn);
+        beh->GetInputParameterValue(offset, &drive);
+    }
+    else
+    {
+        turn = float(CarActive(beh, 5) - CarActive(beh, 4));
+        drive = float(CarActive(beh, 2) - CarActive(beh, 3));
+    }
+    int brake = m_Analog ? 2 : 6;
+    if (m_Analog)
+    {
+        if (turn > 1.0f)
+            turn = 1.0f;
+        if (turn < -1.0f)
+            turn = -1.0f;
+        m_Steering = turn * m_SteeringLimit;
+    }
+    else
+    {
+        float delta = (math.Load(behcontext.DeltaTime) * .001f).ToFloat();
+        if (turn != 0)
+            m_Steering = (math.Load(turn) * m_SteeringRate * delta + m_Steering).ToFloat();
+        else if (beh->GetVersion() <= 0x10000)
+            m_Steering -= 2 * m_SteeringRate * m_Steering * delta;
+        else
+        {
+            float angle = (math.Load(m_Steering > 0 ? -m_SteeringRate : m_SteeringRate) * delta + m_Steering).ToFloat();
+            m_Steering = angle * m_Steering <= 0 ? 0 : angle;
+        }
+        float minimum = m_SteeringLimit * .1f;
+        float limit =
+            m_SteeringSpeed
+                ? (float)(double(speed) / m_SteeringSpeed * (double(minimum) - m_SteeringLimit) + m_SteeringLimit)
+                : minimum;
+        if (limit < minimum)
+            limit = minimum;
+        if (m_Steering > limit)
+            m_Steering = limit;
+        if (m_Steering < -limit)
+            m_Steering = -limit;
+    }
+    if (m_Ackerman)
+        m_CarSystem->do_steering(m_Steering);
+    else
+    {
+        m_CarSystem->do_steering_wheel(IVP_FRONT_RIGHT, m_Steering);
+        m_CarSystem->do_steering_wheel(IVP_FRONT_LEFT, m_Steering);
+    }
+    CKBOOL lock = CarActive(beh, brake);
+    if (lock != m_Handbrake)
+    {
+        m_Handbrake = lock;
+        m_CarSystem->fix_wheel((IVP_POS_WHEEL)2, lock ? IVP_TRUE : IVP_FALSE);
+        m_CarSystem->fix_wheel((IVP_POS_WHEEL)3, lock ? IVP_TRUE : IVP_FALSE);
+    }
+    if (CarActive(beh, brake + 1))
+        drive += 3.0f;
+    float top = m_MaxSpeed;
+    float rotations = 0;
+    for (int i = 0; i < 4; ++i)
+        rotations =
+            (math.Load(m_CarSystem->get_wheel_angular_velocity((IVP_POS_WHEEL)i)).Absolute() + rotations).ToFloat();
+    const float first = m_GearRatio[0];
+    const float rpmBase = (math.Load(rotations) * .039788734f * first * 60.0f).ToFloat();
+    const float high = m_MaxRPM, low = m_MinRPM;
+    if (m_Manual)
+    {
+        if (CarActive(beh, brake + 2) && m_Gear < 4)
+            ++m_Gear;
+        if (CarActive(beh, brake + 3) && m_Gear > 0)
+            --m_Gear;
+    }
+    else
+    {
+        while (m_Gear < 4 && rpmBase * m_GearRatio[m_Gear] > high)
+        {
+            ++m_Gear;
+            beh->ActivateOutput(2, TRUE);
+        }
+        while (m_Gear > 0 && rpmBase * m_GearRatio[m_Gear] < low)
+        {
+            --m_Gear;
+            beh->ActivateOutput(3, TRUE);
+        }
+    }
+    float ratio = m_GearRatio[m_Gear];
+    float rpm = rpmBase * ratio;
+    float braking = 0;
+    if (drive * speed < 0.0f && fabsf(speed) > 4.0f)
+    {
+        braking = fabsf(drive);
+        drive = 0;
+    }
+    if ((fabsf(speed) < 4.0f && fabsf(drive) < .1f) || (fabsf(speed) > top / 3.6f && drive > 0))
+    {
+        drive = 0;
+        braking = .05f;
+    }
+    if (CarActive(beh, brake))
+    {
+        drive = 0;
+        braking = .4f;
+    }
+    PhysicsRayCar *rayCar = m_Raycast ? (PhysicsRayCar *)m_CarSystem : NULL;
+    if (rayCar && rayCar->m_Friction[2] > 0.0f && rayCar->m_Friction[3] > 0.0f)
+    {
+        const IVP_U_Float_Point &velocity = m_Chassis->get_core()->speed;
+        VxVector direction(velocity.k[0], velocity.k[1], velocity.k[2]);
+        rayCar->m_SpeedSquared = (math.Load(direction.x) * direction.x + math.Load(direction.y) * direction.y +
+                                  math.Load(direction.z) * direction.z)
+                                     .ToFloat();
+        if (rayCar->m_SpeedSquared > 0.0f)
+        {
+            CK3dEntity *body = (CK3dEntity *)m_Chassis->client_data;
+            PhysicsNormalize(direction);
+            const VxMatrix &matrix = body->GetWorldMatrix();
+            float alignment = (math.Load(direction.z) * matrix[2][2] + math.Load(direction.y) * matrix[2][1] +
+                               math.Load(direction.x) * matrix[2][0])
+                                  .ToFloat();
+            float delta = (math.Load(behcontext.DeltaTime) * .001).ToFloat();
+            float turnSpeed = alignment > m_TiltCos
+                                  ? (math.Load(m_AirSteering) * m_SteeringRate * m_Mass * m_Steering * delta).ToFloat()
+                                  : 0.0f;
+            IVP_U_Float_Point rotation(0, turnSpeed, 0);
+            m_Chassis->async_add_rot_speed_object_cs(&rotation);
+
+            double angle = acos(fabsf(alignment) > 1.0f ? 1.0 : fabsf(alignment));
+            VxScalar acceleration = math.Load(angle) * m_AirRotation;
+            if (rayCar->m_SpeedSquared < m_AirSpeedSquared)
+                acceleration = acceleration + m_AirDamping;
+            VxVector push(0, 0, (math.Load(m_Radius) * m_Mass * acceleration * drive * delta).ToFloat());
+            body->TransformVector(&push, &push);
+            IVP_U_Float_Point change(push.x, push.y, push.z);
+            m_Chassis->async_add_speed_object_ws(&change);
+        }
+    }
+    float front = m_FrontDrive;
+    float force = high > 0 ? (math.Load(ratio) * m_EnginePower * first * drive * 42000.0f /
+                              (math.Load(high) * m_Radius * 6.283185307179586))
+                                 .ToFloat()
+                           : 0.0f;
+    const IVP_U_Point *g = m_PhysicsManager->GetEnvironment()->get_gravity();
+    VxScalar gravity =
+        (math.Load(g->k[0]) * g->k[0] + math.Load(g->k[1]) * g->k[1] + math.Load(g->k[2]) * g->k[2]).SquareRoot();
+    VxScalar wheels = math.Load(m_WheelMass[0]) + m_WheelMass[1];
+    float brakeLoad = (gravity * (wheels + wheels + m_Mass) * braking).ToFloat();
+    for (int j = 0; j < 4; ++j)
+    {
+        IVP_POS_WHEEL wheel = static_cast<IVP_POS_WHEEL>(j);
+        VxScalar share = j < 2 ? math.Load(front) : math.Load(1.0) - front;
+        float torque = (share * m_Radius * force * -.5).ToFloat();
+        if (braking > 0)
+        {
+            torque = (math.Load(m_BrakeForce[j / 2]) * m_Radius * brakeLoad * .5).ToFloat();
+            if (m_CarSystem->get_wheel_angular_velocity(wheel) > 0)
+                torque = -torque;
+        }
+        m_CarSystem->change_wheel_torque(wheel, torque);
+    }
+    CK3dEntity *e = (CK3dEntity *)beh->GetOwner();
+    m_CarSystem->change_body_downforce(
+        fabsf(e->GetWorldMatrix()[1][1]) < .5f ? (gravity * m_DownForce * m_Mass).ToFloat() : 0.0f);
+    m_CarSystem->update_body_countertorque();
+    CKDataArray *skid = offset == 5 ? CarArray(beh, 4) : NULL;
+    if (skid && skid->GetRowCount() >= 4 && skid->GetColumnCount() >= 2)
+    {
+        IVP_Wheel_Skid_Info info[4];
+        m_CarSystem->get_skid_info(info);
+        for (int i = 0; i < 4; ++i)
+        {
+            IVP_U_Float_Point &p = info[i].last_contact_position_ws;
+            VxVector v(p.k[0], p.k[1], p.k[2]);
+            float value = info[i].last_skid_value;
+            skid->SetElementValue(i, 0, &value, sizeof(value));
+            skid->SetElementValue(i, 1, &v, sizeof(v));
+        }
+        if (skid->GetColumnCount() >= 3)
+        {
+            IVP_U_Float_Point up(0, 1, 0), normal;
+            if (!rayCar)
+                m_Chassis->transform_vector_to_world_coords(&up, &normal);
+            for (int i = 0; i < 4; ++i)
+            {
+                if (rayCar)
+                    normal = rayCar->m_Normal[i];
+                VxVector n(normal.k[0], normal.k[1], normal.k[2]);
+                skid->SetElementValue(i, 2, &n, sizeof(n));
+                if (rayCar && skid->GetColumnCount() >= 4)
+                    skid->SetElementValue(i, 3, &rayCar->m_Friction[i], sizeof(float));
+            }
+        }
+    }
+    beh->SetOutputParameterValue(1, &m_Gear);
+    beh->SetOutputParameterValue(2, &rpm);
+    for (int i = 2; i < beh->GetInputCount(); ++i)
+        beh->ActivateInput(i, FALSE);
+    if (m_Raycast)
+        m_CarSystem->update_wheel_positions();
+}
