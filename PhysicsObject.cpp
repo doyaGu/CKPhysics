@@ -279,7 +279,7 @@ CKBOOL CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder
         }
     }
 
-    IVP_U_Vector<IVP_U_Point> points(count);
+    IVP_U_Vector<IVP_U_Point> points;
     IVP_U_Point *pts = new IVP_U_Point[count];
     const VxScalarContext math;
     for (int p = 0; p < count; ++p)
@@ -294,11 +294,12 @@ CKBOOL CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder
     delete[] vertices;
 
     IVP_Compact_Ledge *ledge = IVP_SurfaceBuilder_Pointsoup::convert_pointsoup_to_compact_ledge(&points);
-    if (ledge)
-        builder->insert_ledge(ledge);
+    if (!ledge)
+        return FALSE;
+    builder->insert_ledge(ledge);
     RestorePrecision();
     delete[] pts;
-    return ledge != NULL;
+    return TRUE;
 }
 
 CKBOOL CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *concave, VxVector *scale)
@@ -310,7 +311,7 @@ CKBOOL CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builde
     VxVector s = (scale) ? *scale : VxVector(1.0f, 1.0f, 1.0f);
 
     VxVector vertex1, vertex2, vertex3;
-    IVP_U_Vector<IVP_U_Point> points(3);
+    IVP_U_Vector<IVP_U_Point> points;
     IVP_U_Point point1, point2, point3;
     points.add(&point1);
     points.add(&point2);
@@ -338,10 +339,7 @@ CKBOOL CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builde
 
         IVP_Compact_Ledge *ledge = IVP_SurfaceBuilder_Pointsoup::convert_pointsoup_to_compact_ledge(&points);
         if (!ledge)
-        {
-            RestorePrecision();
             return FALSE;
-        }
         builder->insert_ledge(ledge);
         MaterialTable::Iterator index = materials.Find(concave->GetFaceMaterial(i));
         if (index != materials.End())

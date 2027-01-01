@@ -22,7 +22,6 @@ public:
     void SetSurface(CK3dEntity *entity)
     {
         delete[] m_Surface;
-        m_Surface = NULL;
         CKMesh *mesh = entity->GetCurrentMesh();
         if (mesh)
         {

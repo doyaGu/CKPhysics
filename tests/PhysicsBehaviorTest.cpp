@@ -1,5 +1,6 @@
 #include "PhysicsTest.h"
 #include "CKPhysicsManager.h"
+#include "VxWindowFunctions.h"
 
 static CKContext *Context;
 static CKBaseManager *Manager;
@@ -583,6 +584,41 @@ static void CheckPropertyException(CKBehavior *b, int write)
 }
 #endif
 
+static void CheckGeometryFailure()
+{
+    CKPhysicsManager *physics = (CKPhysicsManager *)Manager;
+    for (int concave = 0; concave < 2; ++concave)
+    {
+        CK3dEntity *entity = (CK3dEntity *)Context->CreateObject(CKCID_3DOBJECT, "Failed geometry");
+        CKMesh *mesh = (CKMesh *)Context->CreateObject(CKCID_MESH, "Collinear");
+        check(entity && mesh && mesh->SetVertexCount(3), "failure mesh");
+        for (int i = 0; i < 3; ++i)
+        {
+            VxVector p(float(11 + i), float(17 + i), float(23 + i));
+            mesh->SetVertexPosition(i, &p);
+        }
+        if (concave)
+        {
+            check(mesh->SetFaceCount(1), "failure face");
+            mesh->SetFaceVertexIndex(0, 0, 1, 2);
+        }
+        CKBehavior *shape = Create(TestPhysicalize, entity);
+        int convexCount = concave ? 0 : 1;
+        shape->SetLocalParameterValue(0, &convexCount);
+        shape->SetLocalParameterValue(1, &concave);
+        shape->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        shape->GetInputParameter(10)->GetRealSource()->SetStringValue("Degenerate_Surface");
+        Object(shape, 11, mesh);
+        CKWORD saved = VxGetFPUControlWord();
+        VxSetFPUControlWord(physics->m_FPUControlWord);
+        check(Execute(shape) == CKBR_OK, "failed geometry return");
+        check(VxGetFPUControlWord() == (physics->m_FPUControlWord | 0x0300), "failed geometry precision");
+        CKAttributeType type = Context->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+        check(!entity->HasAttribute(type), "failed geometry has no body");
+        VxSetFPUControlWord(saved);
+    }
+}
+
 static void CheckProperties()
 {
     Execute(Create(TestModifyPhysicsGlobals, First));
@@ -666,6 +702,7 @@ static void CheckProperties()
     check(Execute(get) == CKBR_OK, "phantom properties");
     get->GetOutputParameterValue(0, &fixed);
     check(!fixed, "static phantom");
+    CheckGeometryFailure();
 }
 
 int main(int argc, char **argv)
