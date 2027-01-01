@@ -8,6 +8,8 @@
 #if defined(_M_IX86)
 typedef char PhysicsCarSystemSize[sizeof(PhysicsCarSystem) == 0x144 ? 1 : -1];
 typedef char PhysicsCarSolverSize[sizeof(IVP_Constraint_Solver_Car) == 0xa8 ? 1 : -1];
+typedef char PhysicsCarObjectSize[sizeof(IVP_Constraint_Car_Object) == 0xb0 ? 1 : -1];
+typedef char PhysicsCarBuilderSize[sizeof(IVP_Constraint_Solver_Car_Builder) == 0x30 ? 1 : -1];
 typedef char PhysicsCarTemplateSize[sizeof(IVP_Template_Car_System) == 0x264 ? 1 : -1];
 #endif
 

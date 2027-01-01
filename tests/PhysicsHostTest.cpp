@@ -168,6 +168,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         int flags = varied ? 2 : 0;
         car->SetLocalParameterValue(1, &flags);
         car->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        car->AddInput("Unused");
+        car->ActivateInput(8, TRUE);
     }
 
     float body[] = {1.6f, .8f, .3f, .2f, .1f, 1, -.2f, .4f, 1, 10, -.2f, .5f, .3f, .5f, 0, 20};
@@ -213,6 +215,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         {
             car->GetLocalParameterValue(0, &state);
             check(state && state->m_CarSystem && state->m_Chassis, "active car state");
+            check(!car->IsInputActive(2) && !car->IsInputActive(6) && car->IsInputActive(8),
+                  "only consume active controls");
             check(!strncmp(state->m_Chassis->nocoll_group_ident, name, IVP_NO_COLL_GROUP_STRING_LEN), "car group");
             CKPhysicsManager *world = (CKPhysicsManager *)m;
             check(world->m_CollisionSurfaces.Find(XString("body1234_long_Surface")) != world->m_CollisionSurfaces.End(),

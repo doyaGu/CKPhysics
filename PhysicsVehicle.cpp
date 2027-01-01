@@ -2,6 +2,7 @@
 #include "Convert.h"
 #include "PhysicsCarSystem.h"
 #include "PhysicsRayCar.h"
+#include "ivp_cache_object.hxx"
 #include "VxScalar.h"
 #include <math.h>
 #include <string.h>
@@ -43,9 +44,12 @@ static CKDataArray *CarArray(CKBehavior *beh, int i)
     return (CKDataArray *)(beh->GetInputParameterObject(i));
 }
 
-static bool CarActive(CKBehavior *beh, int i)
+static CKBOOL ReadCarInput(CKBehavior *beh, int i)
 {
-    return i < beh->GetInputCount() && beh->IsInputActive(i);
+    if (i >= beh->GetInputCount() || !beh->IsInputActive(i))
+        return FALSE;
+    beh->ActivateInput(i, FALSE);
+    return TRUE;
 }
 
 static IVP_Real_Object *BuildCarPart(CKPhysicsManager *world, CKDataArray *chassis, CKDataArray *axles, char *group,
@@ -286,23 +290,15 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
     const VxScalarContext math;
+    float delta = (math.Load(behcontext.DeltaTime) * .001f).ToFloat();
     int offset = m_ControlIndex;
     float speed = (float)m_CarSystem->get_body_speed(IVP_INDEX_Z);
     beh->SetOutputParameterValue(0, &speed);
-    float turn = 0.0f, drive = 0.0f;
-    if (m_Analog)
-    {
-        beh->GetInputParameterValue(offset + 1, &turn);
-        beh->GetInputParameterValue(offset, &drive);
-    }
-    else
-    {
-        turn = float(CarActive(beh, 5) - CarActive(beh, 4));
-        drive = float(CarActive(beh, 2) - CarActive(beh, 3));
-    }
     int brake = m_Analog ? 2 : 6;
     if (m_Analog)
     {
+        float turn = 0.0f;
+        beh->GetInputParameterValue(offset + 1, &turn);
         if (turn > 1.0f)
             turn = 1.0f;
         if (turn < -1.0f)
@@ -311,27 +307,33 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
     }
     else
     {
-        float delta = (math.Load(behcontext.DeltaTime) * .001f).ToFloat();
-        if (turn != 0)
-            m_Steering = (math.Load(turn) * m_SteeringRate * delta + m_Steering).ToFloat();
+        float turn = 0.0f;
+        if (ReadCarInput(beh, 5))
+            turn = m_SteeringRate;
+        if (ReadCarInput(beh, 4))
+            turn -= m_SteeringRate;
+        if (turn != 0.0f)
+            m_Steering = (math.Load(turn) * delta + m_Steering).ToFloat();
         else if (beh->GetVersion() <= 0x10000)
-            m_Steering -= 2 * m_SteeringRate * m_Steering * delta;
+        {
+            VxScalar correction = math.Load(m_SteeringRate) * m_Steering * delta;
+            m_Steering = (math.Load(m_Steering) - (correction + correction)).ToFloat();
+        }
         else
         {
-            float angle = (math.Load(m_Steering > 0 ? -m_SteeringRate : m_SteeringRate) * delta + m_Steering).ToFloat();
-            m_Steering = angle * m_Steering <= 0 ? 0 : angle;
+            VxScalar angle = math.Load(m_Steering > 0 ? -m_SteeringRate : m_SteeringRate) * delta + m_Steering;
+            m_Steering = angle * m_Steering <= 0.0f ? 0.0f : angle.ToFloat();
         }
-        float minimum = m_SteeringLimit * .1f;
-        float limit =
-            m_SteeringSpeed
-                ? (float)(double(speed) / m_SteeringSpeed * (double(minimum) - m_SteeringLimit) + m_SteeringLimit)
-                : minimum;
+        float minimum = (math.Load(m_SteeringLimit) * .1f).ToFloat();
+        VxScalar limit = math.Load(minimum);
+        if (m_SteeringSpeed != 0.0f)
+            limit = math.Load(speed) / m_SteeringSpeed * (math.Load(minimum) - m_SteeringLimit) + m_SteeringLimit;
         if (limit < minimum)
-            limit = minimum;
+            limit = math.Load(minimum);
         if (m_Steering > limit)
-            m_Steering = limit;
+            m_Steering = limit.ToFloat();
         if (m_Steering < -limit)
-            m_Steering = -limit;
+            m_Steering = -limit.ToFloat();
     }
     if (m_Ackerman)
         m_CarSystem->do_steering(m_Steering);
@@ -340,16 +342,38 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
         m_CarSystem->do_steering_wheel(IVP_FRONT_RIGHT, m_Steering);
         m_CarSystem->do_steering_wheel(IVP_FRONT_LEFT, m_Steering);
     }
-    CKBOOL lock = CarActive(beh, brake);
+    CKBOOL lock = ReadCarInput(beh, brake);
     if (lock != m_Handbrake)
     {
         m_Handbrake = lock;
         m_CarSystem->fix_wheel((IVP_POS_WHEEL)2, lock ? IVP_TRUE : IVP_FALSE);
         m_CarSystem->fix_wheel((IVP_POS_WHEEL)3, lock ? IVP_TRUE : IVP_FALSE);
     }
-    if (CarActive(beh, brake + 1))
-        drive += 3.0f;
-    float top = m_MaxSpeed;
+    float booster = ReadCarInput(beh, brake + 1) ? 3.0f : 0.0f;
+    float drive = 0.0f;
+    if (m_Analog)
+        beh->GetInputParameterValue(offset, &drive);
+    else
+    {
+        if (ReadCarInput(beh, 2))
+            drive += 1.0f;
+        if (ReadCarInput(beh, 3))
+            drive -= 1.0f;
+    }
+    drive += booster;
+    float braking = 0.0f;
+    if (drive * speed < 0.0f && fabsf(speed) > 4.0f)
+    {
+        braking = fabsf(drive);
+        drive = 0.0f;
+    }
+    if ((fabsf(speed) < 4.0f && fabsf(drive) < .1f) ||
+        (fabsf(speed) > math.Load(m_MaxSpeed) * (1.0 / 3.6) && drive > 0.0f))
+    {
+        drive = 0.0f;
+        braking = .05f;
+    }
+
     float rotations = 0;
     for (int i = 0; i < 4; ++i)
         rotations =
@@ -359,9 +383,9 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
     const float high = m_MaxRPM, low = m_MinRPM;
     if (m_Manual)
     {
-        if (CarActive(beh, brake + 2) && m_Gear < 4)
+        if (ReadCarInput(beh, brake + 2) && m_Gear < 4)
             ++m_Gear;
-        if (CarActive(beh, brake + 3) && m_Gear > 0)
+        if (ReadCarInput(beh, brake + 3) && m_Gear > 0)
             --m_Gear;
     }
     else
@@ -379,18 +403,9 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
     }
     float ratio = m_GearRatio[m_Gear];
     float rpm = rpmBase * ratio;
-    float braking = 0;
-    if (drive * speed < 0.0f && fabsf(speed) > 4.0f)
-    {
-        braking = fabsf(drive);
-        drive = 0;
-    }
-    if ((fabsf(speed) < 4.0f && fabsf(drive) < .1f) || (fabsf(speed) > top / 3.6f && drive > 0))
-    {
-        drive = 0;
-        braking = .05f;
-    }
-    if (CarActive(beh, brake))
+    beh->SetOutputParameterValue(1, &m_Gear);
+    beh->SetOutputParameterValue(2, &rpm);
+    if (m_Handbrake)
     {
         drive = 0;
         braking = .4f;
@@ -411,7 +426,6 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
             float alignment = (math.Load(direction.z) * matrix[2][2] + math.Load(direction.y) * matrix[2][1] +
                                math.Load(direction.x) * matrix[2][0])
                                   .ToFloat();
-            float delta = (math.Load(behcontext.DeltaTime) * .001).ToFloat();
             float turnSpeed = alignment > m_TiltCos
                                   ? (math.Load(m_AirSteering) * m_SteeringRate * m_Mass * m_Steering * delta).ToFloat()
                                   : 0.0f;
@@ -451,11 +465,14 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
         }
         m_CarSystem->change_wheel_torque(wheel, torque);
     }
-    CK3dEntity *e = (CK3dEntity *)beh->GetOwner();
-    m_CarSystem->change_body_downforce(
-        fabsf(e->GetWorldMatrix()[1][1]) < .5f ? (gravity * m_DownForce * m_Mass).ToFloat() : 0.0f);
+    IVP_Cache_Object *cache = m_Chassis->get_cache_object();
+    float downforce = 0.0f;
+    if (fabs(cache->m_world_f_object.get_elem(1, 1)) < .5)
+        downforce = (gravity * m_DownForce * m_Mass).ToFloat();
+    cache->remove_reference();
+    m_CarSystem->change_body_downforce(downforce);
     m_CarSystem->update_body_countertorque();
-    CKDataArray *skid = offset == 5 ? CarArray(beh, 4) : NULL;
+    CKDataArray *skid = CarArray(beh, 4);
     if (skid && skid->GetRowCount() >= 4 && skid->GetColumnCount() >= 2)
     {
         IVP_Wheel_Skid_Info info[4];
@@ -484,8 +501,4 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
             }
         }
     }
-    beh->SetOutputParameterValue(1, &m_Gear);
-    beh->SetOutputParameterValue(2, &rpm);
-    for (int i = 2; i < beh->GetInputCount(); ++i)
-        beh->ActivateInput(i, FALSE);
 }
