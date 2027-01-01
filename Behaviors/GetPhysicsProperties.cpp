@@ -9,6 +9,9 @@
 
 #include "CKPhysicsManager.h"
 #include "Convert.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 CKObjectDeclaration *FillBehaviorGetPhysicsPropertiesDecl();
 CKERROR CreateGetPhysicsPropertiesProto(CKBehaviorPrototype **pproto);
@@ -60,8 +63,8 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
     PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
     if (!object)
         return CKBR_OWNERERROR;
@@ -69,19 +72,34 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     IVP_Core *core = obj->get_core();
     IVP_Material_Simple *mat = (IVP_Material_Simple *)object->m_Material;
 
-    CKBOOL fixed = int(core->physical_unmoveable);
+    CKBOOL fixed = IVP_MTIS_IS_STATIC(obj->get_movement_state()) != 0;
     beh->SetOutputParameterValue(0, &fixed);
-    float friction = float(mat->get_friction_factor());
+    float friction = float(mat->friction_value);
     beh->SetOutputParameterValue(1, &friction);
-    float elasticity = float(mat->get_elasticity());
+    float elasticity = float(mat->elasticity);
     beh->SetOutputParameterValue(2, &elasticity);
     float mass = float(core->get_mass());
     beh->SetOutputParameterValue(3, &mass);
-    char group[IVP_NO_COLL_GROUP_STRING_LEN + 1] = {0};
-    strncpy(group, obj->nocoll_group_ident, IVP_NO_COLL_GROUP_STRING_LEN);
+    const char *group = obj->nocoll_group_ident;
+    char name[IVP_NO_COLL_GROUP_STRING_LEN + 1];
+    if (!memchr(group, 0, IVP_NO_COLL_GROUP_STRING_LEN))
+    {
+        memcpy(name, group, IVP_NO_COLL_GROUP_STRING_LEN);
+        name[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
+        group = name;
+    }
     beh->SetOutputParameterValue(4, group, int(strlen(group)) + 1);
+
     IVP_U_Float_Point massCenter;
-    obj->get_surface_manager()->get_mass_center(&massCenter);
+    if (!object->m_SurfaceManager)
+    {
+#ifdef _WIN32
+        const ULONG_PTR args[] = {0, 0};
+        RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 2, args);
+#endif
+        return CKBR_OWNERERROR;
+    }
+    object->m_SurfaceManager->get_mass_center(&massCenter);
     VxVector center = PhysicsVector(massCenter);
     for (int i = 0; i < 3; ++i)
         center[i] /= object->m_WorldScale[i];

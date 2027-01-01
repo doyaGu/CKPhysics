@@ -66,6 +66,7 @@ if (TARGET Physics AND TARGET CK2 AND NOT CK_LIB)
             add_test(NAME physics_${scenario} COMMAND ${_physics_test}
                     "-DSCENARIO=${scenario}" -P "${_physics_check}")
         endforeach ()
+        add_test(NAME physics_properties COMMAND physics_behaviors $<TARGET_FILE:CK2_3D> $<TARGET_FILE:Physics> --properties)
         add_test(NAME physics_behaviors COMMAND ${CMAKE_COMMAND}
                 "-DEXACT=${_exact}"
                 "-DHOST=$<TARGET_FILE:physics_behaviors>"

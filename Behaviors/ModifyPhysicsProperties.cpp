@@ -74,8 +74,8 @@ int ModifyPhysicsProperties(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
     PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
     if (!object)
         return CKBR_OWNERERROR;
@@ -140,15 +140,13 @@ CKERROR ModifyPhysicsPropertiesCallBack(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
 
-    int changeMask = 127;
-    beh->GetLocalParameterValue(0, &changeMask);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORLOAD)
-        return CK_OK;
-
-    for (int i = 0; i < beh->GetInputParameterCount(); ++i)
-        if (CKParameterIn *p = beh->GetInputParameter(i))
-            p->Enable((changeMask & (1 << i)) != 0);
-
+    if (behcontext.CallbackMessage == CKM_BEHAVIORLOAD || behcontext.CallbackMessage == CKM_BEHAVIORSETTINGSEDITED)
+    {
+        int changeMask = 127;
+        beh->GetLocalParameterValue(0, &changeMask);
+        int count = beh->GetInputParameterCount();
+        for (int i = 0; i < count; ++i)
+            beh->GetInputParameter(i)->Enable((changeMask & (1 << i)) != 0);
+    }
     return CK_OK;
 }

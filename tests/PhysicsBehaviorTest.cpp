@@ -558,9 +558,106 @@ static void Exercise(int id, bool world, bool option)
     }
 }
 
+#ifdef _MSC_VER
+static int PropertyException(EXCEPTION_POINTERS *info, int write)
+{
+    const EXCEPTION_RECORD *record = info->ExceptionRecord;
+    if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters == 2 &&
+        record->ExceptionInformation[0] == (ULONG_PTR)write && record->ExceptionInformation[1] == 0)
+        return EXCEPTION_EXECUTE_HANDLER;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void CheckPropertyException(CKBehavior *b, int write)
+{
+    __try
+    {
+        Execute(b);
+    }
+    __except (PropertyException(GetExceptionInformation(), write))
+    {
+        check(b->IsInputActive(0) && !b->IsOutputActive(0), "unfinished property behavior");
+        return;
+    }
+    check(false, "expected property exception");
+}
+#endif
+
+static void CheckProperties()
+{
+    Execute(Create(TestModifyPhysicsGlobals, First));
+    CKBehavior *set = Create(TestModifyPhysicsProperties, First);
+    CKBehavior *get = Create(TestGetPhysicsProperties, First);
+    check(Execute(set) == CKBR_OWNERERROR && Execute(get) == CKBR_OWNERERROR, "missing physics object");
+    CKBehavior *shape = Create(TestPhysicalize, First);
+    shape->GetInputParameter(10)->GetRealSource()->SetStringValue("Group_Surface");
+    Object(shape, 11, First->GetCurrentMesh());
+    check(Execute(shape) == CKBR_OK, "group mesh");
+
+    Edit(set, 0, 16);
+    char names[][9] = {"ABCDEFGH", "ABCDEFG", "A", "", "ABCDEFGH"};
+    CKParameter *source = set->GetInputParameter(4)->GetRealSource();
+    CKParameterOut *group = get->GetOutputParameter(4);
+    for (int i = 0; i < 5; ++i)
+    {
+        int size = int(strlen(names[i])) + 1;
+        check(source->SetValue(names[i], size) == CK_OK, "group input");
+        check(Execute(set) == CKBR_OK && Execute(get) == CKBR_OK, "group update");
+        check(group->GetDataSize() == size && !memcmp(group->GetReadDataPtr(), names[i], size), "group output");
+    }
+
+#ifdef _MSC_VER
+    Edit(set, 0, 26);
+    float friction = .125f, mass = 3.0f;
+    Parameter(set, 1, &friction);
+    Parameter(set, 3, &mass);
+    char longGroup[] = "123456789";
+    check(source->SetValue(longGroup, sizeof(longGroup)) == CK_OK, "oversize group");
+    CheckPropertyException(set, 1);
+    check(Execute(get) == CKBR_OK && !strcmp((const char *)group->GetReadDataPtr(), names[4]), "unchanged group");
+    float value = 0;
+    get->GetOutputParameterValue(1, &value);
+    check(value == friction, "friction before exception");
+    get->GetOutputParameterValue(3, &value);
+    check(value == mass, "mass before exception");
+
+    Ball(Second, 0);
+    get = Create(TestGetPhysicsProperties, Second);
+    VxVector center(7, 8, 9);
+    get->SetOutputParameterValue(5, &center);
+    char oldName[] = "previous";
+    get->SetOutputParameterValue(4, oldName, sizeof(oldName));
+    CheckPropertyException(get, 0);
+    group = get->GetOutputParameter(4);
+    check(group->GetDataSize() == 1 && !*(const char *)group->GetReadDataPtr(), "group before exception");
+    center.Set(0, 0, 0);
+    get->GetOutputParameterValue(5, &center);
+    check(center.x == 7 && center.y == 8 && center.z == 9, "center after exception");
+#endif
+
+    char name[] = "Phantom";
+    CK3dEntity *phantom = box(Context, name, 2, 2, 2);
+    shape = Create(TestPhysicalize, phantom);
+    CKBOOL fixed = TRUE;
+    Parameter(shape, 0, &fixed);
+    shape->GetInputParameter(10)->GetRealSource()->SetStringValue("Phantom_Surface");
+    Object(shape, 11, phantom->GetCurrentMesh());
+    check(Execute(shape) == CKBR_OK, "fixed mesh");
+    get = Create(TestGetPhysicsProperties, phantom);
+    check(Execute(get) == CKBR_OK, "fixed properties");
+    fixed = FALSE;
+    get->GetOutputParameterValue(0, &fixed);
+    check(fixed, "static body");
+    check(Execute(Create(TestConvertToPhantom, phantom)) == CKBR_OK, "convert fixed mesh");
+    check(Execute(get) == CKBR_OK, "phantom properties");
+    get->GetOutputParameterValue(0, &fixed);
+    check(!fixed, "static phantom");
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 6)
+    bool properties = argc == 4 && !strcmp(argv[3], "--properties");
+    if (!properties && argc != 6)
         return 1;
     setvbuf(stdout, NULL, _IONBF, 0);
     check(CKStartUp() == CK_OK, "startup");
@@ -569,7 +666,7 @@ int main(int argc, char **argv)
     check(CKCreateContext(&Context, NULL, 0, 0) == CK_OK && Context, "context");
     Manager = Context->GetManagerByGuid(CKGUID(0x02b90b3d, 0x518d34df));
     check(Manager != NULL, "manager");
-    int id = atoi(argv[3]);
+    int id = properties ? TestGetPhysicsProperties : atoi(argv[3]);
     char name[] = "First";
     if (id == TestModifyPhysicsProperties || id == TestGetPhysicsProperties || id == TestConvertToBuoyancy)
         First = box(Context, name, 2, 2, 2);
@@ -578,7 +675,10 @@ int main(int argc, char **argv)
     Second = (CK3dEntity *)Context->CreateObject(CKCID_3DOBJECT, "Second");
     Manager->OnCKPlay();
     Context->GetTimeManager()->OnCKPlay();
-    Exercise(id, atoi(argv[4]) != 0, atoi(argv[5]) != 0);
+    if (properties)
+        CheckProperties();
+    else
+        Exercise(id, atoi(argv[4]) != 0, atoi(argv[5]) != 0);
     Manager->OnCKPostReset();
     CKCloseContext(Context);
     CKShutdown();

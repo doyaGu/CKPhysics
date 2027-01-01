@@ -29,6 +29,10 @@
 #include <ivp_radar.hxx>
 #include <ivp_phantom.hxx>
 #include <ivp_calc_next_psi_solver.hxx>
+#ifdef _WIN32
+#include <windows.h>
+#undef THIS
+#endif
 
 class IVP_Deferred_Object_Deletion_State
 {
@@ -130,7 +134,12 @@ void IVP_Real_Object::change_nocoll_group_ident(const char *new_string)
     }
     if (strlen(new_string) > IVP_NO_COLL_GROUP_STRING_LEN)
     {
+#ifdef _WIN32
+        const ULONG_PTR args[] = {1, 0};
+        RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 2, args);
+#else
         CORE;
+#endif
     }
     strncpy(nocoll_group_ident, new_string, IVP_NO_COLL_GROUP_STRING_LEN);
 }
