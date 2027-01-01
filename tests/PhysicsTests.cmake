@@ -6,6 +6,12 @@ if (TARGET Physics AND TARGET CK2 AND NOT CK_LIB)
     target_compile_definitions(physics_trace PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
     set_target_properties(physics_trace PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+    add_executable(physics_behaviors EXCLUDE_FROM_ALL tests/PhysicsBehaviorTest.cpp)
+    target_compile_features(physics_behaviors PRIVATE cxx_std_17)
+    target_link_libraries(physics_behaviors PRIVATE CK2 VxMath)
+    target_compile_definitions(physics_behaviors PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    set_target_properties(physics_behaviors PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
     add_executable(physics_race EXCLUDE_FROM_ALL tests/PhysicsRaceTest.cpp)
     target_compile_features(physics_race PRIVATE cxx_std_17)
     target_link_libraries(physics_race PRIVATE CK2 VxMath)
@@ -18,8 +24,9 @@ if (TARGET Physics AND TARGET CK2 AND NOT CK_LIB)
     endif ()
 
     if (_module_tests_enabled AND TARGET CK2_3D)
-        set_target_properties(physics_trace PROPERTIES EXCLUDE_FROM_ALL FALSE)
+        set_target_properties(physics_trace physics_behaviors PROPERTIES EXCLUDE_FROM_ALL FALSE)
         add_dependencies(physics_trace Physics CK2_3D)
+        add_dependencies(physics_behaviors Physics CK2_3D)
         # AUTO leaves the arithmetic choice to each dependency.
         get_target_property(_math_dir VxMath SOURCE_DIR)
         get_target_property(_ivp_dir ivp_utility SOURCE_DIR)
@@ -47,6 +54,12 @@ if (TARGET Physics AND TARGET CK2 AND NOT CK_LIB)
             add_test(NAME physics_${scenario} COMMAND ${_physics_test}
                     "-DSCENARIO=${scenario}" -P "${_physics_check}")
         endforeach ()
+        add_test(NAME physics_behaviors COMMAND ${CMAKE_COMMAND}
+                "-DEXACT=${_exact}"
+                "-DHOST=$<TARGET_FILE:physics_behaviors>"
+                "-DRENDER=$<TARGET_FILE:CK2_3D>"
+                "-DPLUGIN=$<TARGET_FILE:Physics>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBehaviors.cmake")
         set(PHYSICS_RACE_DIR "" CACHE PATH "Directory containing the ROMOUNT recording")
         if (PHYSICS_RACE_DIR)
             set_target_properties(physics_race PROPERTIES EXCLUDE_FROM_ALL FALSE)

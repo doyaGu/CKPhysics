@@ -77,14 +77,14 @@ int ConvertToBuoyancy(const CKBehaviorContext &behcontext)
 
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
     if (!ent)
-        return CKBR_OWNERERROR;
+        return CKBR_OK;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
+    IVP_Real_Object *o = man->GetBody(ent, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
 
     float currentStrength = 1.0f;
     beh->GetInputParameterValue(CURRENT_STRENGTH, &currentStrength);
@@ -110,15 +110,14 @@ int ConvertToBuoyancy(const CKBehaviorContext &behcontext)
     CKBOOL wingBehavior = FALSE;
     beh->GetInputParameterValue(WING_BEHAVIOR, &wingBehavior);
 
-    VxVector currentDirection(0, 0, 0);
+    VxVector currentDirection(0, 0, 1);
     beh->GetInputParameterValue(CURRENT_DIRECTION, &currentDirection);
     CK3dEntity *currentRef = (CK3dEntity *)beh->GetInputParameterObject(CURRENT_REF);
     VxVector worldCurrentDirection = currentDirection;
     if (currentRef)
-        currentRef->TransformVector(&worldCurrentDirection, &currentDirection);
+        currentRef->Transform(&worldCurrentDirection, &currentDirection);
 
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o || o->get_controller_phantom())
+    if (o->get_controller_phantom())
     {
         beh->ActivateInput(0, FALSE);
         beh->ActivateOutput(0, TRUE);
@@ -129,13 +128,19 @@ int ConvertToBuoyancy(const CKBehaviorContext &behcontext)
     ph.manage_intruding_cores = IVP_TRUE;
     o->convert_to_phantom(&ph);
 
-    VxVector v = worldCurrentDirection * currentStrength;
-    IVP_U_Float_Point flow(v.x, v.y, v.z);
-    VxVector p = PhysicsPosition(ent);
-    VxVector dir, up, right;
-    ent->GetOrientation(&dir, &up, &right);
-    IVP_U_Float_Point x(p.x, p.y, p.z), y(p.x + dir.x, p.y + dir.y, p.z + dir.z),
-        z(p.x + right.x, p.y + right.y, p.z + right.z);
+    IVP_U_Float_Point flow(worldCurrentDirection.x, worldCurrentDirection.y, worldCurrentDirection.z);
+    flow.normize();
+    flow.mult(currentStrength);
+
+    const VxBbox &box = ent->GetBoundingBox(TRUE);
+    VxVector corner = box.Max;
+    VxVector a, b, c;
+    ent->Transform(&a, &corner);
+    corner.x = box.Min.x;
+    ent->Transform(&b, &corner);
+    corner.z = box.Min.z;
+    ent->Transform(&c, &corner);
+    IVP_U_Float_Point x(a.x, a.y, a.z), y(c.x, c.y, c.z), z(b.x, b.y, b.z);
     IVP_U_Float_Hesse plane;
     plane.calc_hesse(&x, &y, &z);
     plane.normize();

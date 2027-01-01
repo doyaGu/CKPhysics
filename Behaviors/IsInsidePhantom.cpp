@@ -57,24 +57,19 @@ int IsInsidePhantom(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
+    beh->ActivateInput(0, FALSE);
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    IVP_Real_Object *o = man->GetBody(ent);
+    IVP_Real_Object *o = man->GetBody(ent, TRUE);
     IVP_Controller_Phantom *ph = o ? o->get_controller_phantom() : NULL;
     IVP_U_Set_Active<IVP_Real_Object> *set = ph ? ph->get_intruding_objects() : NULL;
 
     IVP_Real_Object *other = man->GetBody((CK3dEntity *)beh->GetInputParameterObject(OBJECT));
 
-    beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(set && other && set->find_element(other) ? 0 : 1, TRUE);
     return CKBR_OK;
 }

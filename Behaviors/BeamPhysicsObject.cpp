@@ -68,31 +68,32 @@ int BeamPhysicsObject(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
+
+    IVP_Real_Object *obj = man->GetBody(ent, TRUE);
+    if (!obj)
+        return CKBR_OWNERERROR;
+    IVP_Core *core = obj->get_core();
 
     CKBOOL optimize = FALSE;
     beh->GetInputParameterValue(OPTIMIZE, &optimize);
+    IVP_U_Point position = PhysicsPoint(PhysicsPosition(ent));
+    IVP_U_Quat rotation = PhysicsOrientation(ent);
 
     CKBOOL keepTranslation = FALSE;
     beh->GetInputParameterValue(KEEP_TRANSLATION, &keepTranslation);
+    IVP_U_Float_Point speed = core->speed;
 
     CKBOOL keepRotation = FALSE;
     beh->GetInputParameterValue(KEEP_ROTATION, &keepRotation);
-
-    IVP_Real_Object *obj = man->GetBody(ent);
-    if (!obj)
-        return CKBR_OK;
-    IVP_Core *core = obj->get_core();
-
-    IVP_U_Quat q = PhysicsOrientation(ent);
-    IVP_U_Point p = PhysicsPoint(PhysicsPosition(ent));
-    obj->beam_object_to_new_position(&q, &p, optimize ? IVP_TRUE : IVP_FALSE);
-    if (!keepTranslation)
-        core->speed.set_to_zero();
     if (!keepRotation)
-        core->rot_speed.set_to_zero();
+    {
+        IVP_U_Float_Point change;
+        change.set_negative(&core->rot_speed);
+        obj->async_add_rot_speed_object_cs(&change);
+    }
+    obj->beam_object_to_new_position(&rotation, &position, optimize ? IVP_TRUE : IVP_FALSE);
+    if (keepTranslation)
+        obj->async_add_speed_object_ws(&speed);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

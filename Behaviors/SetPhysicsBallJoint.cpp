@@ -69,10 +69,6 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
@@ -80,112 +76,82 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    IVP_Real_Object *o = man->GetBody(ent, FALSE, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
+    CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
+    IVP_Real_Object *second = man->GetBody(other, FALSE, TRUE);
+    if (!second)
+        return CKBR_ACTIVATENEXTFRAME;
+
+    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
+                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
+
     int twoPoints = 0;
     beh->GetLocalParameterValue(0, &twoPoints);
 
-    VxVector position1(0, 0, 0);
-    beh->GetInputParameterValue(POSITION1, &position1);
-    CK3dEntity *referential1 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL1);
-    VxVector worldPosition1 = position1;
-    if (referential1)
-        referential1->Transform(&worldPosition1, &position1);
-
-    VxVector position2(0, 0, 0);
-    beh->GetInputParameterValue(POSITION2, &position2);
-    CK3dEntity *referential2 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL2);
-    VxVector worldPosition2 = position2;
-    if (referential2)
-        referential2->Transform(&worldPosition2, &position2);
-
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o)
-        return CKBR_ACTIVATENEXTFRAME;
-    PhysicsLink link = {PHYSICS_CONSTRAINT, 0, ent->GetID(), 0, NULL, false, VxVector(0, 0, 0), VxVector(0, 0, 0)};
-    CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    IVP_Real_Object *second = man->GetBody(other);
-    if (!second || second == o)
-    {
-        beh->ActivateInput(0, FALSE);
-        beh->ActivateOutput(0, TRUE);
-        return CKBR_OK;
-    }
-    link.second = other->GetID();
+    VxVector position(0, 0, 0);
+    beh->GetInputParameterValue(POSITION1, &position);
+    CK3dEntity *ref = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL1);
     IVP_Template_Constraint t;
-
-    VxVector v = worldPosition1;
-    IVP_U_Point p = PhysicsPoint(v);
     if (twoPoints)
     {
-        IVP_U_Matrix m;
-        o->get_m_world_f_object_AT(&m);
-        IVP_U_Point local, diff;
-        IVP_U_Point d = PhysicsPoint(worldPosition2 - v);
-        m.vimult4(&p, &local);
-        m.vimult3(&d, &diff);
-        t.set_ballsocket_tense_Ros(o, &local, second, &diff);
+        // The two-point branch in 2.1 never assigns either object to the template.
+        VxVector position2(0, 0, 0);
+        beh->GetInputParameterValue(POSITION2, &position2);
+        CK3dEntity *ref2 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL2);
+        if (ref)
+            ref->Transform(&link.localA, &position, ent);
+        else if (ent)
+            ent->InverseTransform(&link.localA, &position);
+        PhysicsObject *object = man->GetPhysicsObject(ent);
+        if (object)
+            for (int i = 0; i < 3; ++i)
+                link.localA[i] *= object->m_WorldScale[i];
+        if (ref2)
+            ref2->Transform(&link.localB, &position2, other);
+        else if (other)
+            other->InverseTransform(&link.localB, &position2);
     }
     else
+    {
+        VxVector world = position;
+        if (ref)
+            ref->Transform(&world, &position);
+        IVP_U_Point p = PhysicsPoint(world);
         t.set_ballsocket_ws(o, &p, second);
-
+    }
     link.ptr = man->CreateConstraint(&t);
 
-    if (beh->GetOutputParameterCount())
-        link.output = beh->GetOutputParameter(0)->GetID();
-    if (link.ptr)
-        man->m_Links[++man->m_Serial] = link;
-    if (link.output)
-    {
-        int handle = link.ptr ? man->m_Serial : 0;
-        beh->SetOutputParameterValue(0, &handle);
-    }
+    man->StoreLink(beh, link);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
     return CKBR_OK;
 }
 
-static void RemoveInputParameters(CKBehavior *beh, int count)
-{
-    while (beh->GetInputParameterCount() > count)
-        CKDestroyObject(beh->RemoveInputParameter(beh->GetInputParameterCount() - 1));
-}
-
-static void SetInputParameter(CKBehavior *beh, int i, CKSTRING name, CKGUID guid)
-{
-    if (i >= beh->GetInputParameterCount())
-        beh->CreateInputParameter(name, guid);
-    else if (CKParameterIn *p = beh->GetInputParameter(i))
-        p->SetGUID(guid, TRUE, name);
-}
-
 CKERROR SetPhysicsBallJointCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
-
-    int twoPoints = 0;
-    beh->GetLocalParameterValue(0, &twoPoints);
-
-    int retrieveConstraint = 0;
-    beh->GetLocalParameterValue(1, &retrieveConstraint);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORATTACH)
+    if (behcontext.CallbackMessage != CKM_BEHAVIORATTACH && behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    if (behcontext.CallbackMessage == CKM_BEHAVIORSETTINGSEDITED)
+
+    CKBehavior *beh = behcontext.Behavior;
+    int count = beh->GetInputParameterCount();
+    CKBOOL twoPoints = FALSE;
+    beh->GetLocalParameterValue(0, &twoPoints);
+    if (twoPoints)
     {
-        if (twoPoints)
+        if (count == 3)
         {
-            SetInputParameter(beh, 3, "Position 2", CKPGUID_VECTOR);
-            SetInputParameter(beh, 4, "Referential 2", CKPGUID_3DENTITY);
+            beh->CreateInputParameter("Position 2", CKPGUID_VECTOR);
+            beh->CreateInputParameter("Referential 2", CKPGUID_3DENTITY);
         }
-        else
-            RemoveInputParameters(beh, 3);
     }
-    if (retrieveConstraint)
+    else
     {
-        if (!beh->GetOutputParameterCount())
-            beh->CreateOutputParameter("Constraint", PhysicsConstraintGuid());
+        while (count > 3)
+            CKDestroyObject(beh->RemoveInputParameter(--count));
     }
-    else if (beh->GetOutputParameterCount())
-        CKDestroyObject(beh->RemoveOutputParameter(0));
-    return CK_OK;
+    return CKPhysicsManager::RetrieveLink(beh, 1);
 }

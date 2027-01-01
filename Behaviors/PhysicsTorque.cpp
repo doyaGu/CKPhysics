@@ -67,9 +67,6 @@ int PhysicsTorque(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
     int settings = 0;
     beh->GetLocalParameterValue(0, &settings);
@@ -77,6 +74,7 @@ int PhysicsTorque(const CKBehaviorContext &behcontext)
     VxVector rotation = VxVector(0, 0, 10);
     beh->GetInputParameterValue(ROTATION, &rotation);
 
+    CK3dEntity *ref = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL);
     IVP_Real_Object *obj = man->GetBody(ent);
     if (!obj)
         return CKBR_OK;
@@ -92,10 +90,9 @@ int PhysicsTorque(const CKBehaviorContext &behcontext)
     if (settings & 1)
         v *= man->m_PhysicsDeltaTime;
     VxVector local = v;
-    if ((CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL) != ent)
-        ent->InverseTransformVector(&local, &v, (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL));
+    if (ref != ent)
+        ent->InverseTransformVector(&local, &v, ref);
     IVP_U_Float_Point d(local.x, local.y, local.z);
-    obj->ensure_in_simulation();
     obj->async_add_rot_speed_object_cs(&d);
 
     beh->ActivateInput(0, FALSE);

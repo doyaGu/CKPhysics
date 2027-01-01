@@ -63,9 +63,6 @@ int ModifyPhysicsGlobals(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
     VxVector gravity = VxVector(0, -9.81f, 0);
     beh->GetInputParameterValue(GRAVITY, &gravity);
@@ -79,8 +76,11 @@ int ModifyPhysicsGlobals(const CKBehaviorContext &behcontext)
     CKBOOL stopDebug = FALSE;
     beh->GetInputParameterValue(STOP_DEBUG, &stopDebug);
 
-    man->SetGravity(gravity);
     man->SetTimeFactor(physicsTimeFactor);
+    man->EnsureEnvironment();
+    if (!man->GetEnvironment())
+        return CKBR_GENERICERROR;
+    man->SetGravity(gravity);
     float step = 1.0f / simulationRate;
     man->SetSimulationTimeStep(step < .005f ? .005f : (step > .1f ? .1f : step));
     man->m_CollectDebug = !stopDebug;

@@ -22,7 +22,7 @@ For a Virtools 2.1 host use the original Win32 SDK and a separate build director
 
 ```powershell
 cmake -S Source/BuildingBlocks/Physics/tests/retail-host -B build/physics-vt21 -G "Visual Studio 17 2022" -A Win32 "-DSDK=C:/path/to/Virtools-SDK-2.1"
-cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog --parallel 1
+cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog physics_behaviors --parallel 1
 ```
 
 Use `-DNEMO_X87=SOFT` or `-DNEMO_X87=OFF` for both the NeMo2 and Win32 SDK builds. `AUTO` leaves each library's settings in effect. The vehicle tests check acceleration, steering, automatic shifting, contact and settling in both modes. The collision tests check the pair, contact point, normal and impact. With emulation enabled the tests also compare the complete output against the original DLL.
@@ -58,7 +58,15 @@ Here `$renderer` is CK2_3D.dll and `$tests` is this module's tests directory. Us
 
 The 120-frame ground case lets the car leave the mesh. The extended case keeps it on the surface and exercises the vehicle exception in [friction energy removal](ivp/ivp_intern/ivp_friction.cxx) and rounding in the [force actuator](ivp/ivp_controller/ivp_actuator.cxx). For manual comparison keep `car-contact` in the reference filename so that `compare.py` requires all 1,200 frames.
 
-The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace` and run `ctest --test-dir <build> -C Release -R "^physics_" --output-on-failure`. Select both dynamic modules with `"-DNEMO_MODULES=Physics;physics_RT"` to additionally check independent gravity and reset. All five car cases run by default with the other trace tests. All comparisons require exact bits. No tolerance or frame offset is applied.
+The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace` and `physics_behaviors` and run `ctest --test-dir <build> -C Release -R "^physics_" --output-on-failure`. Select both dynamic modules with `"-DNEMO_MODULES=Physics;physics_RT"` to additionally check independent gravity and reset. All five car cases run by default with the other trace tests. With x87 emulation enabled, trace comparisons require exact bits without any frame offset.
+
+### Building block behavior
+
+[PhysicsBehaviorTest.cpp](tests/PhysicsBehaviorTest.cpp) exercises the 28 non-car blocks in 30 separate processes. [CheckBehaviors.cmake](tests/CheckBehaviors.cmake) compares their combined output to a digest generated with the Win32 reference DLL. The tests cover settings edits, activation masks, return codes, handle lifetime, physical properties, event iteration and 34 samples of position and speed. Each sample contains 14 binary32 values. Both arithmetic modes check the control flow and reject non-finite samples. The emulated mode also checks every sample bit.
+
+Run the suite with `ctest --test-dir <build> -C Release -R "^physics_behaviors$" --no-tests=error --output-on-failure`. To inspect an individual case with either plugin, run `physics_behaviors.exe <renderer> <plugin> 20 0 0` for the collision tick test or `physics_behaviors.exe <renderer> <plugin> 3 0 1` for the two-point ball joint. The three arguments correspond to the declaration index, world anchor flag and alternate option in the test host.
+
+The 2.1 two-point ball joint returns a null handle. A single-object collision query reads only the object's hits from the current main tick. A query for any two objects iterates the manager's hit list until the next physics step. For Get Physics Properties, use a named polygon surface to exercise the mass center. The original DLL crashed on a sphere without a surface manager in the test host. The reconstruction returns a zero center in that case.
 
 Use the CMake target for the NeMo2 Win32 host. A separately built x86 test harness exited before the first frame with frame pointer omission enabled. It passed with the project's `/Oy-` setting. The cause has not been isolated.
 

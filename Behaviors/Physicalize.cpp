@@ -191,22 +191,24 @@ CKERROR PhysicalizeCallBack(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
 
-    int convexCount = 0;
-    beh->GetLocalParameterValue(0, &convexCount);
-
-    int options = 0;
-    beh->GetLocalParameterValue(2, &options);
+    if (!beh || !beh->GetOwner())
+        return CKBR_OWNERERROR;
 
     if (behcontext.CallbackMessage == CKM_BEHAVIORATTACH)
     {
-        CK3dEntity *entity = (CK3dEntity *)(beh->GetOwner());
+        if (beh->GetOwner()->GetClassID() != CKCID_3DOBJECT)
+            return CK_OK;
+        CK3dEntity *entity = (CK3dEntity *)beh->GetOwner();
         CKMesh *mesh = entity ? entity->GetCurrentMesh() : NULL;
-        if (mesh && mesh->GetName() && beh->GetInputParameterCount() > 11 && convexCount > 0)
+        if (mesh && mesh->GetName() && beh->GetInputParameterCount() > CONVEX &&
+            beh->GetInputParameter(CONVEX)->GetGUID() == CKPGUID_MESH)
         {
             CKParameter *s = beh->GetInputParameter(COLLISION_SURFACE)->GetRealSource();
             CKParameter *m = beh->GetInputParameter(CONVEX)->GetRealSource();
             CK_ID id = mesh->GetID();
-            if (m)
+            if (!m)
+                return CK_OK;
+            if (m->GetType())
                 m->SetValue(&id, sizeof(id));
             XString name(mesh->GetName());
             name += "_Surface";
@@ -218,7 +220,9 @@ CKERROR PhysicalizeCallBack(const CKBehaviorContext &behcontext)
 
     if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    int n = 11;
+    int options = 10;
+    beh->GetLocalParameterValue(2, &options);
+    int n = CONVEX;
     for (int j = 0; j < 2; ++j)
     {
         int count = 1 - j;

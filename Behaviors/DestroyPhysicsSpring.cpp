@@ -49,8 +49,6 @@ CKERROR CreateDestroyPhysicsSpringProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
-#define SPRING_HANDLE 0
-
 int DestroyPhysicsSpring(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -59,17 +57,9 @@ int DestroyPhysicsSpring(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    int updateParameters = 1;
-    beh->GetLocalParameterValue(0, &updateParameters);
-
-    int springHandle = 0;
-    beh->GetInputParameterValue(SPRING_HANDLE, &springHandle);
-
-    man->DestroyLink(springHandle, PHYSICS_SPRING, updateParameters);
+    if (!man->DestroyLink(beh, PHYSICS_SPRING))
+        return CKBR_OWNERERROR;
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

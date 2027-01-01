@@ -64,7 +64,8 @@ static int PhysicsSurfaceString(CKParameter *p, char *s, CKBOOL read)
     return p->GetDataSize();
 }
 
-CKPhysicsManager::CKPhysicsManager(CKContext *context) : CKBaseManager(context, PHYSICS_MANAGER_GUID, "Physics Manager")
+CKPhysicsManager::CKPhysicsManager(CKContext *context)
+    : CKBaseManager(context, PHYSICS_MANAGER_GUID, "Physics Manager"), m_Listener(this)
 {
     ivp_set_fpu_control_word_callbacks(VxGetFPUControlWord, VxSetFPUControlWord);
     m_Observed = NULL;
@@ -412,8 +413,6 @@ void CKPhysicsManager::ClearPhysicsState()
     }
     m_Observed = NULL;
     m_Links.Clear();
-    m_Fields.Clear();
-    m_Cursors.Clear();
     m_Listener.contacts.Clear();
     m_Listener.hits.Clear();
     m_Debug = 0;
@@ -434,7 +433,6 @@ void CKPhysicsManager::DetachObject(CK_ID owner)
         else
             ++it;
     }
-    m_Fields.Remove(owner);
     for (int i = m_Listener.contacts.Size() - 1; i >= 0; --i)
     {
         PhysicsContactPair &p = m_Listener.contacts[i];
@@ -451,12 +449,11 @@ CKERROR CKPhysicsManager::SequenceToBeDeleted(CK_ID *ids, int count)
             RemoveBody((CK3dEntity *)m_Context->GetObject(ids[i]));
         else
             DetachObject(ids[i]);
-        m_Cursors.Remove(ids[i]);
     }
     return CK_OK;
 }
 
-void CKPhysicsManager::RemoveBody(CK3dEntity *ent)
+void CKPhysicsManager::RemoveBody(CK3dEntity *ent, CKBOOL silent)
 {
     IVP_Real_Object *o = GetBody(ent);
     if (!o)
@@ -466,7 +463,10 @@ void CKPhysicsManager::RemoveBody(CK3dEntity *ent)
     PhysicsObject *object = GetPhysicsObject(ent);
     delete object->m_Motion;
     object->m_Motion = NULL;
-    o->delete_silently();
+    if (silent)
+        o->delete_silently();
+    else
+        o->delete_and_check_vicinity();
     RemovePhysicsObject(ent);
     if (tracked && ent->GetAttributeParameter(m_ObjectType))
         ent->RemoveAttribute(m_ObjectType);
@@ -477,20 +477,6 @@ CKERROR CKPhysicsManager::PreProcess()
     if (!GetEnvironment() || !GetPhysicsObjectCount() || !m_TimeManager)
         return CK_OK;
     m_Listener.hits.Clear();
-    for (PhysicsFieldTable::Iterator entry = m_Fields.Begin(); entry != m_Fields.End(); ++entry)
-    {
-        IVP_Real_Object *o = GetBody(static_cast<CK3dEntity *>(m_Context->GetObject(entry.GetKey())));
-        IVP_Controller_Phantom *ph = o ? o->get_controller_phantom() : NULL;
-        IVP_U_Set_Active<IVP_Real_Object> *set = ph ? ph->get_intruding_objects() : NULL;
-        if (!set)
-            continue;
-        IVP_U_Set_Enumerator<IVP_Real_Object> it(set);
-        VxVector v = (*entry) * (m_TimeManager->GetLastDeltaTime() * m_PhysicsTimeFactor);
-        IVP_U_Float_Point dv(v.x, v.y, v.z);
-        while (IVP_Real_Object *other = it.get_next_element(set))
-            if (!other->get_core()->physical_unmoveable)
-                other->async_add_speed_object_ws(&dv);
-    }
     // 0x10003DEE stores two float copies with FST, then passes the
     // unrounded value as a double to simulate_dtime. Do not reload either float.
     double dt = m_TimeManager->GetLastDeltaTime();
@@ -558,11 +544,11 @@ CKERROR CKPhysicsManager::OnPostRender(CKRenderContext *rc)
                 continue;
             CK3dEntity *a = static_cast<CK3dEntity *>(m_Context->GetObject(l.first));
             CK3dEntity *b = static_cast<CK3dEntity *>(m_Context->GetObject(l.second));
-            if (!a || !b)
-                continue;
-            VxVector p, q;
-            a->Transform(&p, &l.localA);
-            b->Transform(&q, &l.localB);
+            VxVector p = l.localA, q = l.localB;
+            if (a)
+                a->Transform(&p, &l.localA);
+            if (b)
+                b->Transform(&q, &l.localB);
             DrawPhysicsLine(rc, p, q, 0xffffcc00);
         }
     if (m_Debug & 2)
@@ -604,21 +590,71 @@ CKERROR CKPhysicsManager::OnPostRender(CKRenderContext *rc)
     return CK_OK;
 }
 
-void CKPhysicsManager::DestroyLink(int handle, PhysicsLinkType type, CKBOOL update)
+CKERROR CKPhysicsManager::RetrieveLink(CKBehavior *beh, int setting)
 {
+    CKParameterLocal *param = beh->GetLocalParameter(setting);
+    if (!param)
+        return CK_OK;
+
+    CKBOOL retrieve = FALSE;
+    param->GetValue(&retrieve, FALSE);
+    if (beh->GetOutputParameterCount())
+    {
+        if (!retrieve)
+            ::CKDestroyObject(beh->RemoveOutputParameter(0));
+    }
+    else if (retrieve && param->GetName())
+    {
+        CKSTRING name = param->GetName();
+        if (strstr(name, "Spring"))
+            beh->CreateOutputParameter("Spring", PhysicsSpringGuid());
+        if (strstr(name, "Constraint"))
+            beh->CreateOutputParameter("Constraint", PhysicsConstraintGuid());
+        if (strstr(name, "Motor"))
+            beh->CreateOutputParameter("Motor", PhysicsMotorGuid());
+    }
+    return CK_OK;
+}
+
+void CKPhysicsManager::StoreLink(CKBehavior *beh, PhysicsLink &link)
+{
+    int handle = 0;
+    if (link.ptr)
+    {
+        handle = ++m_Serial;
+        m_Links[handle] = link;
+    }
+    if (beh->GetOutputParameterCount())
+        beh->SetOutputParameterValue(0, &handle);
+}
+
+CKBOOL CKPhysicsManager::DestroyLink(CKBehavior *beh, PhysicsLinkType type)
+{
+    CKParameterIn *input = beh->GetInputParameter(0);
+    CKParameter *source = input ? input->GetRealSource() : NULL;
+    int handle = 0;
+    if (source)
+        source->GetValue(&handle);
+    if (!handle)
+        return FALSE;
+
     PhysicsLinkTable::Iterator it = m_Links.Find(handle);
     if (it == m_Links.End() || (*it).kind != type)
-        return;
-    CK_ID output = (*it).output;
-    (*it).Destroy();
-    m_Links.Remove(it);
-    if (update && output)
+        return FALSE;
+
+    *(int *)source->GetWriteDataPtr() = 0;
+    CKBOOL update = TRUE;
+    beh->GetLocalParameterValue(0, &update);
+    if (update)
     {
-        CKObject *p = m_Context->GetObject(output);
-        if (p && CKIsChildClassOf(p, CKCID_PARAMETEROUT))
+        for (int i = 0; i < m_Parameters.Size(); ++i)
         {
-            int zero = 0;
-            static_cast<CKParameterOut *>(p)->SetValue(&zero, sizeof(zero));
+            int *value = (int *)m_Parameters[i]->GetWriteDataPtr();
+            if (value && *value == handle)
+                *value = 0;
         }
     }
+    (*it).Destroy();
+    m_Links.Remove(it);
+    return TRUE;
 }

@@ -8,6 +8,7 @@
 #include "CKAll.h"
 
 #include "CKPhysicsManager.h"
+#include "ivp_forcefield.hxx"
 
 CKObjectDeclaration *FillBehaviorConvertToForceFieldDecl();
 CKERROR CreateConvertToForceFieldProto(CKBehaviorPrototype **pproto);
@@ -55,6 +56,30 @@ CKERROR CreateConvertToForceFieldProto(CKBehaviorPrototype **pproto)
 #define DIRECTION_REF 1
 #define STRENGTH 2
 
+class PhysicsForceField : public IVP_Forcefield
+{
+public:
+    PhysicsForceField(IVP_Environment *env, IVP_U_Set_Active<IVP_Core> *cores,
+                      const IVP_U_Float_Point &direction, float strength)
+        : IVP_Forcefield(env, cores, IVP_FALSE), m_Direction(direction), m_Strength(strength)
+    {
+    }
+
+    virtual void do_simulation_controller(IVP_Event_Sim *event, IVP_U_Vector<IVP_Core> *cores)
+    {
+        IVP_DOUBLE impulse = m_Strength * event->delta_time;
+        for (int i = 0; i < cores->len(); ++i)
+        {
+            IVP_Core *core = cores->element_at(i);
+            core->async_center_push_core_multiple_ws(&m_Direction, core->get_mass() * impulse);
+        }
+    }
+
+private:
+    IVP_U_Float_Point m_Direction;
+    float m_Strength;
+};
+
 int ConvertToForceField(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -62,27 +87,26 @@ int ConvertToForceField(const CKBehaviorContext &behcontext)
 
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
     if (!ent)
-        return CKBR_OWNERERROR;
+        return CKBR_OK;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
+    IVP_Real_Object *o = man->GetBody(ent, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
 
     float strength = 20.0f;
     beh->GetInputParameterValue(STRENGTH, &strength);
 
-    VxVector direction(0, 0, 0);
+    VxVector direction(0, 1, 0);
     beh->GetInputParameterValue(DIRECTION, &direction);
     CK3dEntity *directionRef = (CK3dEntity *)beh->GetInputParameterObject(DIRECTION_REF);
     VxVector worldDirection = direction;
     if (directionRef)
         directionRef->TransformVector(&worldDirection, &direction);
 
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o || o->get_controller_phantom())
+    if (o->get_controller_phantom())
     {
         beh->ActivateInput(0, FALSE);
         beh->ActivateOutput(0, TRUE);
@@ -92,7 +116,9 @@ int ConvertToForceField(const CKBehaviorContext &behcontext)
     ph.manage_intruding_objects = IVP_TRUE;
     ph.manage_intruding_cores = IVP_TRUE;
     o->convert_to_phantom(&ph);
-    man->m_Fields[ent->GetID()] = worldDirection * strength;
+    IVP_U_Float_Point dir(worldDirection.x, worldDirection.y, worldDirection.z);
+    dir.normize();
+    new PhysicsForceField(man->GetEnvironment(), o->get_controller_phantom()->get_intruding_cores(), dir, strength);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

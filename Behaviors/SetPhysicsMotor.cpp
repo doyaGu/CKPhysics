@@ -71,10 +71,6 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
@@ -82,7 +78,15 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
-    float maxRotationSpeed = 10.0f;
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    IVP_Real_Object *o = man->GetBody(ent, FALSE, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
+
+    PhysicsLink link = {PHYSICS_MOTOR, ent ? ent->GetID() : 0, 0, NULL, false,
+                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
+
+    float maxRotationSpeed = 40.0f;
     beh->GetInputParameterValue(MAX_ROTATION_SPEED, &maxRotationSpeed);
 
     float power = 400.0f;
@@ -91,22 +95,17 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     float maxTorque = 30.0f;
     beh->GetInputParameterValue(MAX_TORQUE, &maxTorque);
 
-    VxVector axle(0, 0, 0);
+    VxVector axle(0, 0, 1);
     beh->GetInputParameterValue(AXLE, &axle);
     CK3dEntity *axleRef = (CK3dEntity *)beh->GetInputParameterObject(AXLE_REF);
     VxVector worldAxle = axle;
     if (axleRef)
         axleRef->TransformVector(&worldAxle, &axle);
 
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o)
-        return CKBR_ACTIVATENEXTFRAME;
-    PhysicsLink link = {PHYSICS_MOTOR, 0, ent->GetID(), 0, NULL, false, VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     IVP_Template_Rot_Mot t;
     VxVector origin(0, 0, 0), axis = worldAxle;
-    if ((CK3dEntity *)beh->GetInputParameterObject(AXLE_REF))
-        origin = PhysicsPosition((CK3dEntity *)beh->GetInputParameterObject(AXLE_REF));
+    if (axleRef)
+        axleRef->GetPosition(&origin);
     IVP_U_Point p = PhysicsPoint(origin - axis), q = PhysicsPoint(origin + axis);
     IVP_Template_Anchor x, y;
     x.set_anchor_position_ws(o, &p);
@@ -118,15 +117,7 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     t.max_torque = maxTorque;
     link.ptr = IVP_Controller_Factory::create_rotmot(man->GetEnvironment(), &t);
 
-    if (beh->GetOutputParameterCount())
-        link.output = beh->GetOutputParameter(0)->GetID();
-    if (link.ptr)
-        man->m_Links[++man->m_Serial] = link;
-    if (link.output)
-    {
-        int handle = link.ptr ? man->m_Serial : 0;
-        beh->SetOutputParameterValue(0, &handle);
-    }
+    man->StoreLink(beh, link);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
@@ -135,19 +126,7 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsMotorCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
-
-    int retrieveHandle = 0;
-    beh->GetLocalParameterValue(0, &retrieveHandle);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORATTACH)
+    if (behcontext.CallbackMessage != CKM_BEHAVIORATTACH && behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    if (retrieveHandle)
-    {
-        if (!beh->GetOutputParameterCount())
-            beh->CreateOutputParameter("Motor", PhysicsMotorGuid());
-    }
-    else if (beh->GetOutputParameterCount())
-        CKDestroyObject(beh->RemoveOutputParameter(0));
-    return CK_OK;
+    return CKPhysicsManager::RetrieveLink(behcontext.Behavior, 0);
 }

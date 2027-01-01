@@ -65,12 +65,13 @@ int ModifyPhysicsMotor(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
     int motorHandle = 0;
     beh->GetInputParameterValue(MOTOR_HANDLE, &motorHandle);
+
+    PhysicsLinkTable::Iterator it = man->m_Links.Find(motorHandle);
+    if (it == man->m_Links.End() || (*it).kind != PHYSICS_MOTOR)
+        return CKBR_OWNERERROR;
 
     float maxRotationSpeed = 40.0f;
     beh->GetInputParameterValue(MAX_ROTATION_SPEED, &maxRotationSpeed);
@@ -81,16 +82,10 @@ int ModifyPhysicsMotor(const CKBehaviorContext &behcontext)
     float maxTorque = 30.0f;
     beh->GetInputParameterValue(MAX_TORQUE, &maxTorque);
 
-    PhysicsLinkTable::Iterator it = man->m_Links.Find(motorHandle);
-    if (it != man->m_Links.End() && (*it).kind == PHYSICS_MOTOR)
-    {
-        PhysicsLink &l = *it;
-
-        IVP_Actuator_Rot_Mot *m = (IVP_Actuator_Rot_Mot *)(l.ptr);
-        m->set_max_rotation_speed(maxRotationSpeed);
-        m->set_power(power);
-        m->set_max_torque(maxTorque);
-    }
+    IVP_Actuator_Rot_Mot *motor = (IVP_Actuator_Rot_Mot *)(*it).ptr;
+    motor->set_max_rotation_speed(maxRotationSpeed);
+    motor->set_power(power);
+    motor->set_max_torque(maxTorque);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

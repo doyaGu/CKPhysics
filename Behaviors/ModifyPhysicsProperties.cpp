@@ -81,57 +81,61 @@ int ModifyPhysicsProperties(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    int changeMask = 127;
+    PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
+    if (!object)
+        return CKBR_OWNERERROR;
+
+    IVP_Real_Object *obj = object->m_RealObject;
+    IVP_Material_Simple *mat = (IVP_Material_Simple *)object->m_Material;
+    int changeMask = 63;
     beh->GetLocalParameterValue(0, &changeMask);
 
-    CKBOOL fixed = FALSE;
-    beh->GetInputParameterValue(FIXED, &fixed);
-
-    float friction = 0.7f;
-    beh->GetInputParameterValue(FRICTION, &friction);
-
-    float elasticity = 0.4f;
-    beh->GetInputParameterValue(ELASTICITY, &elasticity);
-
-    float mass = 1.0f;
-    beh->GetInputParameterValue(MASS, &mass);
-
-    CKBOOL enableXFriction = FALSE;
-    beh->GetInputParameterValue(ENABLE_XFRICTION, &enableXFriction);
-
-    float xFriction = 0.0f;
-    beh->GetInputParameterValue(X_FRICTION, &xFriction);
-
-    IVP_Real_Object *obj = man->GetBody(ent);
-    if (!obj)
-        return CKBR_OK;
-    IVP_Core *core = obj->get_core();
-    IVP_Material_Simple *mat = (IVP_Material_Simple *)(obj->l_default_material);
-
-    int mask = changeMask;
-    if (mask & 1)
-        obj->change_unmovable_flag(fixed ? IVP_TRUE : IVP_FALSE);
-    if (mask & 2)
-        mat->friction_value = friction;
-    if (mask & 4)
-        mat->elasticity = elasticity;
-    if (mask & 8)
-        obj->change_mass(mass);
-    if (mask & 16)
+    if (changeMask & 1)
     {
-        char *group = (char *)(beh->GetInputParameterReadDataPtr(COLLISION_GROUP));
-        if (group && strlen(group) < IVP_NO_COLL_GROUP_STRING_LEN)
+        CKBOOL fixed = FALSE;
+        beh->GetInputParameterValue(FIXED, &fixed);
+        obj->change_unmovable_flag(fixed ? IVP_TRUE : IVP_FALSE);
+    }
+    if (changeMask & 2)
+    {
+        float friction = 0.4f;
+        beh->GetInputParameterValue(FRICTION, &friction);
+        mat->friction_value = friction;
+    }
+    if (changeMask & 4)
+    {
+        float elasticity = 0.5f;
+        beh->GetInputParameterValue(ELASTICITY, &elasticity);
+        mat->elasticity = elasticity;
+    }
+    if (changeMask & 8)
+    {
+        float mass = 1.0f;
+        beh->GetInputParameterValue(MASS, &mass);
+        obj->change_mass(mass);
+    }
+    if (changeMask & 16)
+    {
+        char *group = (char *)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
+        if (!group || strlen(group) < IVP_NO_COLL_GROUP_STRING_LEN)
             obj->change_nocoll_group_ident(group);
     }
-    if (mask & 32)
-        mat->second_friction_x_enabled = enableXFriction ? IVP_TRUE : IVP_FALSE;
-    if (mask & 64)
-        mat->second_friction_x = xFriction;
-    if (mask & 102)
+    if (changeMask & 32)
+    {
+        CKBOOL enable = FALSE;
+        beh->GetInputParameterValue(ENABLE_XFRICTION, &enable);
+        mat->second_friction_x_enabled = enable ? IVP_TRUE : IVP_FALSE;
+    }
+    if (changeMask & 64)
+    {
+        float friction = 0.0f;
+        beh->GetInputParameterValue(X_FRICTION, &friction);
+        mat->second_friction_x = friction;
+    }
+    if (changeMask & (2 | 4 | 32 | 64))
+        obj->recompile_material_changed();
+    if (changeMask & (8 | 16))
         obj->recompile_material_changed();
 
     beh->ActivateInput(0, FALSE);
@@ -149,7 +153,7 @@ CKERROR ModifyPhysicsPropertiesCallBack(const CKBehaviorContext &behcontext)
     if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORLOAD)
         return CK_OK;
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < beh->GetInputParameterCount(); ++i)
         if (CKParameterIn *p = beh->GetInputParameter(i))
             p->Enable((changeMask & (1 << i)) != 0);
 

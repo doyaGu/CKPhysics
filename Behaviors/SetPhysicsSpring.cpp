@@ -11,34 +11,6 @@
 #include "Convert.h"
 #include "ivp_controller_stiff_spring.hxx"
 #include "ivp_actuator.hxx"
-#define OBJECT2 0
-#define POSITION1 1
-#define REFERENTIAL1 2
-#define POSITION2 3
-#define REFERENTIAL2 4
-#define LENGTH 5
-#define SPRING_CONSTANT 6
-#define LINEAR_DAMPENING 7
-#define GLOBAL_DAMPENING 8
-
-template <class T> static void SetupPhysicsSpring(T &t, CKBehavior *beh, IVP_Template_Anchor &x, IVP_Template_Anchor &y)
-{
-
-    float length = 1.0f;
-    beh->GetInputParameterValue(LENGTH, &length);
-
-    float springConstant = 0.002f;
-    beh->GetInputParameterValue(SPRING_CONSTANT, &springConstant);
-
-    float linearDampening = 0.1f;
-    beh->GetInputParameterValue(LINEAR_DAMPENING, &linearDampening);
-
-    t.anchors[0] = &x;
-    t.anchors[1] = &y;
-    t.spring_len = length;
-    t.spring_constant = springConstant;
-    t.spring_damp = linearDampening;
-}
 
 CKObjectDeclaration *FillBehaviorSetPhysicsSpringDecl();
 CKERROR CreateSetPhysicsSpringProto(CKBehaviorPrototype **pproto);
@@ -93,14 +65,20 @@ CKERROR CreateSetPhysicsSpringProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
+#define OBJECT2 0
+#define POSITION1 1
+#define REFERENTIAL1 2
+#define POSITION2 3
+#define REFERENTIAL2 4
+#define LENGTH 5
+#define SPRING_CONSTANT 6
+#define LINEAR_DAMPENING 7
+#define GLOBAL_DAMPENING 8
+
 int SetPhysicsSpring(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
-
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
@@ -109,72 +87,79 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
-    int stiffSpring = 1;
-    beh->GetLocalParameterValue(1, &stiffSpring);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    IVP_Real_Object *o = man->GetBody(ent, FALSE, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
+    CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
+    IVP_Real_Object *second = man->GetBody(other, FALSE, TRUE);
+    if (!second)
+        return CKBR_ACTIVATENEXTFRAME;
 
-    float globalDampening = 0.1f;
-    beh->GetInputParameterValue(GLOBAL_DAMPENING, &globalDampening);
+    PhysicsLink link = {PHYSICS_SPRING, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
+                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
 
     VxVector position1(0, 0, 0);
     beh->GetInputParameterValue(POSITION1, &position1);
     CK3dEntity *referential1 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL1);
-    VxVector worldPosition1 = position1;
-    if (referential1)
-        referential1->Transform(&worldPosition1, &position1);
-
     VxVector position2(0, 0, 0);
     beh->GetInputParameterValue(POSITION2, &position2);
     CK3dEntity *referential2 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL2);
-    VxVector worldPosition2 = position2;
+
+    float length = 1.0f;
+    beh->GetInputParameterValue(LENGTH, &length);
+
+    float springConstant = 0.002f;
+    beh->GetInputParameterValue(SPRING_CONSTANT, &springConstant);
+
+    float linearDampening = 0.1f;
+    beh->GetInputParameterValue(LINEAR_DAMPENING, &linearDampening);
+
+    VxVector start = position1, end = position2;
+    if (referential1)
+        referential1->Transform(&start, &position1);
     if (referential2)
-        referential2->Transform(&worldPosition2, &position2);
-
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o)
-        return CKBR_ACTIVATENEXTFRAME;
-    PhysicsLink link = {PHYSICS_SPRING, 0, ent->GetID(), 0, NULL, false, VxVector(0, 0, 0), VxVector(0, 0, 0)};
-    CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    IVP_Real_Object *second = man->GetBody(other);
-    if (!second || second == o)
-    {
-        beh->ActivateInput(0, FALSE);
-        beh->ActivateOutput(0, TRUE);
-        return CKBR_OK;
-    }
-    link.second = other->GetID();
-
-    VxVector start = worldPosition1, end = worldPosition2;
-    ent->InverseTransform(&link.localA, &start);
-    other->InverseTransform(&link.localB, &end);
+        referential2->Transform(&end, &position2);
+    link.localA = start;
+    link.localB = end;
+    if (ent)
+        ent->InverseTransform(&link.localA, &start);
+    if (other)
+        other->InverseTransform(&link.localB, &end);
     IVP_U_Point p = PhysicsPoint(start), q = PhysicsPoint(end);
     IVP_Template_Anchor x, y;
     x.set_anchor_position_ws(o, &p);
     y.set_anchor_position_ws(second, &q);
 
+    CKBOOL stiffSpring = TRUE;
+    beh->GetLocalParameterValue(1, &stiffSpring);
     link.stiff = stiffSpring != 0;
     if (link.stiff)
     {
         IVP_Template_Stiff_Spring t;
-        SetupPhysicsSpring(t, beh, x, y);
+        t.anchors[0] = &x;
+        t.anchors[1] = &y;
+        t.spring_len = length;
+        t.spring_constant = springConstant;
+        t.spring_damp = linearDampening;
         link.ptr = new IVP_Controller_Stiff_Spring(man->GetEnvironment(), &t);
     }
     else
     {
+        float globalDampening = 0.1f;
+        beh->GetInputParameterValue(GLOBAL_DAMPENING, &globalDampening);
+
         IVP_Template_Spring t;
-        SetupPhysicsSpring(t, beh, x, y);
+        t.anchors[0] = &x;
+        t.anchors[1] = &y;
+        t.spring_len = length;
+        t.spring_constant = springConstant;
+        t.spring_damp = linearDampening;
         t.rel_pos_damp = globalDampening;
         link.ptr = man->CreateSpring(&t);
     }
 
-    if (beh->GetOutputParameterCount())
-        link.output = beh->GetOutputParameter(0)->GetID();
-    if (link.ptr)
-        man->m_Links[++man->m_Serial] = link;
-    if (link.output)
-    {
-        int handle = link.ptr ? man->m_Serial : 0;
-        beh->SetOutputParameterValue(0, &handle);
-    }
+    man->StoreLink(beh, link);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
@@ -183,19 +168,7 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsSpringCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
-
-    int retrieveSpring = 0;
-    beh->GetLocalParameterValue(0, &retrieveSpring);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORATTACH)
+    if (behcontext.CallbackMessage != CKM_BEHAVIORATTACH && behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    if (retrieveSpring)
-    {
-        if (!beh->GetOutputParameterCount())
-            beh->CreateOutputParameter("Spring", PhysicsSpringGuid());
-    }
-    else if (beh->GetOutputParameterCount())
-        CKDestroyObject(beh->RemoveOutputParameter(0));
-    return CK_OK;
+    return CKPhysicsManager::RetrieveLink(behcontext.Behavior, 0);
 }

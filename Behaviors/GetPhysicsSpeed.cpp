@@ -66,13 +66,10 @@ int GetPhysicsSpeed(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    IVP_Real_Object *obj = man->GetBody(ent);
+    IVP_Real_Object *obj = man->GetBody(ent, TRUE);
     if (!obj)
-        return CKBR_OK;
+        return CKBR_OWNERERROR;
     IVP_Core *core = obj->get_core();
 
     VxVector v = PhysicsVector(core->speed), r = PhysicsVector(core->rot_speed);
@@ -80,7 +77,7 @@ int GetPhysicsSpeed(const CKBehaviorContext &behcontext)
     float speedValue = float(core->current_speed);
     beh->SetOutputParameterValue(1, &speedValue);
     beh->SetOutputParameterValue(2, &r);
-    float rotSpeedValue = float(core->max_surface_rot_speed);
+    float rotSpeedValue = float(core->abs_omega);
     beh->SetOutputParameterValue(3, &rotSpeedValue);
     VxVector rotAxis = PhysicsVector(core->rotation_axis_world_space);
     beh->SetOutputParameterValue(4, &rotAxis);

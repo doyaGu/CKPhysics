@@ -8,6 +8,7 @@
 #include "CKAll.h"
 
 #include "CKPhysicsManager.h"
+#include "CKTimeManager.h"
 
 CKObjectDeclaration *FillBehaviorPhysicsCollisionEventDecl();
 CKERROR CreatePhysicsCollisionEventProto(CKBehaviorPrototype **pproto);
@@ -140,9 +141,30 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
     CKObject *a = first == 3 ? NULL : beh->GetInputParameterObject(data->First);
     CKObject *b = second == 3 ? NULL : beh->GetInputParameterObject(data->Second);
 
-    while (data->Index < man->m_Listener.hits.Size())
+    PhysicsObject *object = NULL;
+    if (first == 1)
     {
-        const PhysicsHit &hit = man->m_Listener.hits[data->Index++];
+        object = man->GetPhysicsObject((CK3dEntity *)a);
+        if (!object || object->m_CollisionTick != context->GetTimeManager()->GetMainTickCount())
+        {
+            beh->ActivateOutput(0, TRUE);
+            return CKBR_OK;
+        }
+    }
+    if (second == 1 && b && !man->GetPhysicsObject((CK3dEntity *)b))
+    {
+        beh->ActivateOutput(0, TRUE);
+        return CKBR_OK;
+    }
+
+    int count = object ? object->m_Collisions.Size() : man->m_Listener.hits.Size();
+    while (data->Index < count)
+    {
+        int index = object ? object->m_Collisions[data->Index] : data->Index;
+        ++data->Index;
+        if (index >= man->m_Listener.hits.Size())
+            continue;
+        const PhysicsHit &hit = man->m_Listener.hits[index];
         if (hit.shock < minShock)
             continue;
         CK3dEntity *x = (CK3dEntity *)context->GetObject(hit.first);
@@ -209,9 +231,9 @@ CKERROR PhysicsCollisionEventCallBack(const CKBehaviorContext &behcontext)
     {
         beh->GetLocalParameterValue(i + 1, &kind[i]);
         if (kind[i] == 1)
-            SetInputParameter(beh, i, i ? "Object2" : "Object1", CKPGUID_3DENTITY);
+            SetInputParameter(beh, i, i ? "Object 2" : "Object 1", CKPGUID_3DENTITY);
         if (kind[i] == 2)
-            SetInputParameter(beh, i, i ? "Group2" : "Group1", CKPGUID_GROUP);
+            SetInputParameter(beh, i, i ? "Group 2" : "Group 1", CKPGUID_GROUP);
         if (CKParameterIn *p = beh->GetInputParameter(i))
             p->Enable(kind[i] != 3);
     }

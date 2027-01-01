@@ -8,6 +8,7 @@
 #include "CKAll.h"
 
 #include "CKPhysicsManager.h"
+
 static CK_ID PhysicsObjectID(IVP_Real_Object *o)
 {
     CK3dEntity *e = (CK3dEntity *)(o->client_data);
@@ -61,70 +62,102 @@ CKERROR CreatePhantomEventProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
+static void StoreIntruders(PhysicsObject *object, IVP_U_Set_Active<IVP_Real_Object> *set, int *index, CKDWORD tick)
+{
+    *index = set->len() - 1;
+    while (*index >= 0)
+    {
+        IVP_Real_Object *other = (IVP_Real_Object *)set->element_at((*index)--);
+        if (other)
+            object->m_Intruders.PushBack(PhysicsObjectID(other));
+    }
+    object->m_PhantomTick = tick + 1;
+}
+
 int PhantomEvent(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
+    int *index = NULL;
+    beh->GetLocalParameterValue(0, &index);
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
-
-    IVP_Real_Object *o = man->GetBody(ent);
-    IVP_Controller_Phantom *ph = o ? o->get_controller_phantom() : NULL;
-    IVP_U_Set_Active<IVP_Real_Object> *set = ph ? ph->get_intruding_objects() : NULL;
-    PhysicsCursor &c = man->m_Cursors[beh->GetID()];
-    if (beh->IsInputActive(0))
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    PhysicsObject *object = man && index ? man->GetPhysicsObject(ent, TRUE) : NULL;
+    IVP_Controller_Phantom *phantom = object ? object->m_RealObject->get_controller_phantom() : NULL;
+    IVP_U_Set_Active<IVP_Real_Object> *set = phantom ? phantom->get_intruding_objects() : NULL;
+    if (!set)
     {
-        c.events.Clear();
-        c.index = 0;
-        XArray<CK_ID> now;
-        if (set)
-        {
-            IVP_U_Set_Enumerator<IVP_Real_Object> it(set);
-            while (IVP_Real_Object *obj = it.get_next_element(set))
-                if (PhysicsObjectID(obj))
-                    now.PushBack(PhysicsObjectID(obj));
-        }
-        for (int i = 0; i < now.Size(); ++i)
-            if (c.inside.Find(now[i]) == c.inside.End())
-                c.events.PushBack(PhysicsPhantomEvent(now[i], 1));
-        for (int j = 0; j < c.inside.Size(); ++j)
-            if (now.Find(c.inside[j]) == now.End())
-                c.events.PushBack(PhysicsPhantomEvent(c.inside[j], 2));
-        c.inside = now;
-    }
-    if (c.index >= c.events.Size())
-    {
-        beh->ActivateInput(0, FALSE);
-        beh->ActivateInput(1, FALSE);
         beh->ActivateOutput(0, TRUE);
         return CKBR_OK;
     }
-    PhysicsPhantomEvent entry = c.events[c.index++];
-    beh->SetOutputParameterObject(0, behcontext.Context->GetObject(entry.object));
 
-    beh->ActivateInput(0, FALSE);
-    beh->ActivateInput(1, FALSE);
-    beh->ActivateOutput(entry.output, TRUE);
+    CKDWORD tick = context->GetTimeManager()->GetMainTickCount();
+    XArray<CK_ID> &inside = object->m_Intruders;
+    if (beh->IsInputActive(0))
+    {
+        beh->ActivateInput(0, FALSE);
+        *index = set->len() - 1;
+        if (object->m_PhantomTick != tick)
+        {
+            inside.Clear();
+            StoreIntruders(object, set, index, tick);
+            beh->ActivateOutput(0, TRUE);
+            return CKBR_OK;
+        }
+    }
+    if (beh->IsInputActive(1))
+        beh->ActivateInput(1, FALSE);
+
+    while (*index >= 0 && *index < set->len())
+    {
+        IVP_Real_Object *other = (IVP_Real_Object *)set->element_at((*index)--);
+        if (!other)
+            continue;
+        CK_ID id = PhysicsObjectID(other);
+        int i = 0;
+        while (i < inside.Size() && inside[i] != id)
+            ++i;
+        if (i == inside.Size())
+        {
+            beh->SetOutputParameterObject(0, context->GetObject(id));
+            beh->ActivateOutput(1, TRUE);
+            return CKBR_OK;
+        }
+        inside.RemoveAt(i);
+    }
+    if (inside.Size())
+    {
+        beh->SetOutputParameterObject(0, context->GetObject(inside[0]));
+        inside.RemoveAt(0);
+        beh->ActivateOutput(2, TRUE);
+        return CKBR_OK;
+    }
+    StoreIntruders(object, set, index, tick);
+    beh->ActivateOutput(0, TRUE);
     return CKBR_OK;
 }
 
 CKERROR PhantomEventCallBack(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
-    if (behcontext.CallbackMessage == CKM_BEHAVIORRESET || behcontext.CallbackMessage == CKM_BEHAVIORDETACH)
+    int *index = NULL;
+    beh->GetLocalParameterValue(0, &index);
+    switch (behcontext.CallbackMessage)
     {
-        CKPhysicsManager *man = CKPhysicsManager::GetManager(behcontext.Context);
-        if (man)
-            man->m_Cursors.Remove(beh->GetID());
+    case CKM_BEHAVIORATTACH:
+    case CKM_BEHAVIORLOAD:
+        if (!index)
+            index = new int;
+        *index = -1;
+        beh->SetLocalParameterValue(0, &index, sizeof(index));
+        break;
+    case CKM_BEHAVIORDELETE:
+    case CKM_BEHAVIORDETACH:
+        delete index;
+        index = NULL;
+        beh->SetLocalParameterValue(0, &index, sizeof(index));
+        break;
     }
     return CK_OK;
 }

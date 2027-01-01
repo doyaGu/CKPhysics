@@ -62,7 +62,8 @@ class PhysicsObject
 {
 public:
     PhysicsObject()
-        : m_SurfaceManager(NULL), m_RealObject(NULL), m_Material(NULL), m_WorldScale(1.0f, 1.0f, 1.0f), m_Motion(NULL)
+        : m_SurfaceManager(NULL), m_RealObject(NULL), m_Material(NULL), m_WorldScale(1.0f, 1.0f, 1.0f), m_Motion(NULL),
+          m_CollisionTick(CKDWORD(-1)), m_PhantomTick(CKDWORD(-1))
     {
     }
     IVP_SurfaceManager *m_SurfaceManager;
@@ -70,6 +71,10 @@ public:
     IVP_Material *m_Material;
     VxVector m_WorldScale;
     class IVP_Controller_Motion *m_Motion;
+    CKDWORD m_CollisionTick;
+    XArray<int> m_Collisions;
+    CKDWORD m_PhantomTick;
+    XArray<CK_ID> m_Intruders;
 };
 typedef XNHashTable<PhysicsObject *, CK_ID> PhysicsObjectTable;
 inline CKGUID PhysicsSpringGuid()
@@ -96,13 +101,18 @@ struct PhysicsContactPair
     int count;
     PhysicsContactPair(CK_ID a = 0, CK_ID b = 0) : first(a), second(b), count(1) {}
 };
+class CKPhysicsManager;
+
 struct PhysicsCollisionListener : IVP_Listener_Collision
 {
-    PhysicsCollisionListener()
+    PhysicsCollisionListener(CKPhysicsManager *manager)
         : IVP_Listener_Collision(IVP_LISTENER_COLLISION_CALLBACK_POST_COLLISION |
-                                 IVP_LISTENER_COLLISION_CALLBACK_FRICTION)
+                                 IVP_LISTENER_COLLISION_CALLBACK_FRICTION),
+          m_Manager(manager)
     {
     }
+
+    CKPhysicsManager *m_Manager;
     XArray<PhysicsHit> hits;
     XArray<PhysicsContactPair> contacts;
     int FindContact(CK_ID a, CK_ID b) const;
@@ -119,31 +129,17 @@ enum PhysicsLinkType
 struct PhysicsLink
 {
     PhysicsLinkType kind;
-    CK_ID output;
     CK_ID first, second;
     void *ptr;
     bool stiff;
     VxVector localA, localB;
     void Destroy();
 };
-struct PhysicsPhantomEvent
-{
-    CK_ID object;
-    int output;
-    PhysicsPhantomEvent(CK_ID id = 0, int port = 0) : object(id), output(port) {}
-};
-struct PhysicsCursor
-{
-    XArray<CK_ID> inside;
-    XArray<PhysicsPhantomEvent> events;
-    int index;
-    PhysicsCursor() : index(0) {}
-};
 class PhysicsVehicle;
 typedef XNHashTable<PhysicsVehicle *, CK_ID> PhysicsVehicleTable;
-typedef XNHashTable<PhysicsCursor, CK_ID> PhysicsCursorTable;
+
 typedef XNHashTable<PhysicsLink, int> PhysicsLinkTable;
-typedef XNHashTable<VxVector, CK_ID> PhysicsFieldTable;
+
 typedef XNHashTable<float, CK_ID> PhysicsSurfaceTable;
 
 class CKPhysicsManager : public CKBaseManager
@@ -168,17 +164,19 @@ public:
     }
 
     void EnsureEnvironment();
-    void RemoveBody(CK3dEntity *ent);
+    void RemoveBody(CK3dEntity *ent, CKBOOL silent = TRUE);
     void DeleteStoredSurface(const char *name);
     void TrackObject(CK3dEntity *e, float radius);
     static void OnPhysicsAttribute(CKAttributeType, CKBOOL, CKBeObject *, void *);
     void ClearPhysicsState();
     void DetachObject(CK_ID id);
-    void DestroyLink(int handle, PhysicsLinkType type, CKBOOL update);
+    void StoreLink(CKBehavior *beh, PhysicsLink &link);
+    CKBOOL DestroyLink(CKBehavior *beh, PhysicsLinkType type);
+    static CKERROR RetrieveLink(CKBehavior *beh, int setting);
     void StopCars(CK_ID id);
     void DeleteCars();
     int GetPhysicsObjectCount() const;
-    PhysicsObject *GetPhysicsObject(CK3dEntity *entity);
+    PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE);
 
     void RemovePhysicsObject(CK3dEntity *entity);
 
@@ -251,9 +249,11 @@ public:
     {
         return static_cast<CKPhysicsManager *>(ctx->GetManagerByGuid(PHYSICS_MANAGER_GUID));
     }
-    IVP_Real_Object *GetBody(CK3dEntity *entity)
+    IVP_Real_Object *GetBody(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE)
     {
-        PhysicsObject *p = entity ? GetPhysicsObject(entity) : NULL;
+        if (!entity && world && m_Environment)
+            return m_Environment->get_static_object();
+        PhysicsObject *p = GetPhysicsObject(entity, warn);
         return p ? p->m_RealObject : NULL;
     }
 
@@ -270,9 +270,7 @@ public:
     XArray<CKParameter *> m_Parameters;
     PhysicsCollisionListener m_Listener;
     IVP_Environment *m_Observed;
-    PhysicsCursorTable m_Cursors;
     PhysicsLinkTable m_Links;
-    PhysicsFieldTable m_Fields;
     PhysicsVehicleTable m_Cars;
     int m_Serial, m_Debug;
     bool m_CollectDebug;

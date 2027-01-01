@@ -49,8 +49,6 @@ CKERROR CreateDestroyPhysicsMotorProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
-#define MOTOR_HANDLE 0
-
 int DestroyPhysicsMotor(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -59,17 +57,9 @@ int DestroyPhysicsMotor(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    int updateParameters = 1;
-    beh->GetLocalParameterValue(0, &updateParameters);
-
-    int motorHandle = 0;
-    beh->GetInputParameterValue(MOTOR_HANDLE, &motorHandle);
-
-    man->DestroyLink(motorHandle, PHYSICS_MOTOR, updateParameters);
+    if (!man->DestroyLink(beh, PHYSICS_MOTOR))
+        return CKBR_OWNERERROR;
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

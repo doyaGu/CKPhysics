@@ -60,17 +60,27 @@ CKERROR CreateSetPhysicsConstraintProto(CKBehaviorPrototype **pproto)
 }
 
 #define OBJECT2 0
+#define TRANSLATION_FREEDOMS 1
+#define ROTATION_FREEDOMS 2
+#define PRIMARY_REFERENTIAL 3
+#define SECONDARY_REFERENTIAL 4
 #define FORCE_FACTOR 5
 #define DAMP_FACTOR 6
+
+static void SetConstraintAxes(IVP_U_Matrix3 &axes, const VxVector &dir, const VxVector &up, const VxVector &right)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        axes.set_elem(i, 0, right[i]);
+        axes.set_elem(i, 1, up[i]);
+        axes.set_elem(i, 2, dir[i]);
+    }
+}
 
 int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
-
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
@@ -79,65 +89,72 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
-    float forceFactor = 1.0f;
-    beh->GetInputParameterValue(FORCE_FACTOR, &forceFactor);
-
-    float dampFactor = 1.0f;
-    beh->GetInputParameterValue(DAMP_FACTOR, &dampFactor);
-
-    IVP_Real_Object *o = man->GetBody(ent);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    IVP_Real_Object *o = man->GetBody(ent, FALSE, TRUE);
     if (!o)
         return CKBR_ACTIVATENEXTFRAME;
-    PhysicsLink link = {PHYSICS_CONSTRAINT, 0, ent->GetID(), 0, NULL, false, VxVector(0, 0, 0), VxVector(0, 0, 0)};
     CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    IVP_Real_Object *second = man->GetBody(other);
-    if (!second || second == o)
-    {
-        beh->ActivateInput(0, FALSE);
-        beh->ActivateOutput(0, TRUE);
-        return CKBR_OK;
-    }
-    link.second = other->GetID();
+    IVP_Real_Object *second = man->GetBody(other, FALSE, TRUE);
+    if (!second)
+        return CKBR_ACTIVATENEXTFRAME;
+
+    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
+                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
+
+    VxBbox translation, rotation;
+    translation.Min.Set(0, 0, 0);
+    translation.Max.Set(0, 0, 0);
+    rotation = translation;
+    beh->GetInputParameterValue(TRANSLATION_FREEDOMS, &translation);
+    beh->GetInputParameterValue(ROTATION_FREEDOMS, &rotation);
+    CK3dEntity *primary = (CK3dEntity *)beh->GetInputParameterObject(PRIMARY_REFERENTIAL);
+    CK3dEntity *secondary = (CK3dEntity *)beh->GetInputParameterObject(SECONDARY_REFERENTIAL);
+
     IVP_Template_Constraint t;
-    t.set_fixed(o, second);
-    for (int j = 1; j <= 2; ++j)
+    t.objectR = o;
+    t.objectA = second;
+    if (primary)
     {
-        VxBbox *box = (VxBbox *)(beh->GetInputParameterReadDataPtr(j));
-        if (!box)
-            continue;
-        for (int i = 0; i < 3; ++i)
+        VxVector position, dir, up, right;
+        primary->GetPosition(&position, ent);
+        PhysicsObject *object = man->GetPhysicsObject(ent);
+        if (object)
+            for (int i = 0; i < 3; ++i)
+                position[i] *= object->m_WorldScale[i];
+        t.mm_Ros_f_Rfs.vv.set(position.x, position.y, position.z);
+        primary->GetOrientation(&dir, &up, &right, ent);
+        SetConstraintAxes(t.mm_Ros_f_Rfs, dir, up, right);
+        t.m_Ros_f_Rfs = &t.mm_Ros_f_Rfs;
+        if (secondary)
         {
-            IVP_COORDINATE_INDEX axis = static_cast<IVP_COORDINATE_INDEX>(i);
-            float lo = box->Min[i], hi = box->Max[i];
-            if (lo > hi)
-            {
-                if (j == 1)
-                    t.free_translation_axis(axis);
-                else
-                    t.free_rotation_axis(axis);
-            }
-            else if (lo < hi)
-            {
-                if (j == 1)
-                    t.limit_translation_axis(axis, lo, hi);
-                else
-                    t.limit_rotation_axis(axis, lo, hi);
-            }
+            secondary->GetOrientation(&dir, &up, &right, ent);
+            SetConstraintAxes(t.mm_Ros_f_Rrs, dir, up, right);
+            t.m_Ros_f_Rrs = &t.mm_Ros_f_Rrs;
         }
     }
-    t.force_factor = forceFactor;
-    t.damp_factor = dampFactor;
+    for (int i = 0; i < 6; ++i)
+    {
+        const VxBbox &bounds = i < 3 ? translation : rotation;
+        float left = bounds.Min[i % 3], right = bounds.Max[i % 3];
+        if (left == right)
+            t.axis_type[i] = IVP_CONSTRAINT_AXIS_FIXED;
+        else if (left < right)
+        {
+            t.axis_type[i] = IVP_CONSTRAINT_AXIS_LIMITED;
+            t.borderleft_Rfs[i] = left;
+            t.borderright_Rfs[i] = right;
+        }
+        else
+            t.axis_type[i] = IVP_CONSTRAINT_AXIS_FREE;
+    }
+    t.limited_axis_stiffness = 1.0f;
+    t.force_factor = 1.0f;
+    t.damp_factor = 1.0f;
+    beh->GetInputParameterValue(FORCE_FACTOR, &t.force_factor);
+    beh->GetInputParameterValue(DAMP_FACTOR, &t.damp_factor);
     link.ptr = man->CreateConstraint(&t);
 
-    if (beh->GetOutputParameterCount())
-        link.output = beh->GetOutputParameter(0)->GetID();
-    if (link.ptr)
-        man->m_Links[++man->m_Serial] = link;
-    if (link.output)
-    {
-        int handle = link.ptr ? man->m_Serial : 0;
-        beh->SetOutputParameterValue(0, &handle);
-    }
+    man->StoreLink(beh, link);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
@@ -146,19 +163,7 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsConstraintCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
-
-    int retrieveHandle = 0;
-    beh->GetLocalParameterValue(0, &retrieveHandle);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORATTACH)
+    if (behcontext.CallbackMessage != CKM_BEHAVIORATTACH && behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    if (retrieveHandle)
-    {
-        if (!beh->GetOutputParameterCount())
-            beh->CreateOutputParameter("Constraint", PhysicsConstraintGuid());
-    }
-    else if (beh->GetOutputParameterCount())
-        CKDestroyObject(beh->RemoveOutputParameter(0));
-    return CK_OK;
+    return CKPhysicsManager::RetrieveLink(behcontext.Behavior, 0);
 }

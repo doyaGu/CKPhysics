@@ -63,10 +63,6 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
-    CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
@@ -74,40 +70,33 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
-    IVP_Real_Object *o = man->GetBody(ent);
+    CK3dEntity *ent = (CK3dEntity *)beh->GetTarget();
+    IVP_Real_Object *o = man->GetBody(ent, FALSE, TRUE);
     if (!o)
         return CKBR_ACTIVATENEXTFRAME;
-    PhysicsLink link = {PHYSICS_CONSTRAINT, 0, ent->GetID(), 0, NULL, false, VxVector(0, 0, 0), VxVector(0, 0, 0)};
     CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    IVP_Real_Object *second = man->GetBody(other);
-    if (!second || second == o)
-    {
-        beh->ActivateInput(0, FALSE);
-        beh->ActivateOutput(0, TRUE);
-        return CKBR_OK;
-    }
-    link.second = other->GetID();
+    IVP_Real_Object *second = man->GetBody(other, FALSE, TRUE);
+    if (!second)
+        return CKBR_ACTIVATENEXTFRAME;
+
+    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
+                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
+
     IVP_Template_Constraint t;
 
     CK3dEntity *r = (CK3dEntity *)beh->GetInputParameterObject(JOINT_REFERENTIAL);
-    if (!r)
-        r = ent;
-    VxVector dir, up;
-    r->GetOrientation(&dir, &up);
-    IVP_U_Point p = PhysicsPoint(PhysicsPosition(r)), axis = PhysicsPoint(dir);
+    VxVector position(0, 0, 0), dir(0, 0, 1), up;
+    if (r)
+    {
+        r->GetOrientation(&dir, &up);
+        r->GetPosition(&position);
+    }
+    IVP_U_Point p = PhysicsPoint(position), axis = PhysicsPoint(dir);
     t.set_hinge_ws(o, &p, &axis, second);
 
     link.ptr = man->CreateConstraint(&t);
 
-    if (beh->GetOutputParameterCount())
-        link.output = beh->GetOutputParameter(0)->GetID();
-    if (link.ptr)
-        man->m_Links[++man->m_Serial] = link;
-    if (link.output)
-    {
-        int handle = link.ptr ? man->m_Serial : 0;
-        beh->SetOutputParameterValue(0, &handle);
-    }
+    man->StoreLink(beh, link);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
@@ -116,19 +105,7 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
 
 CKERROR SetPhysicsHingeCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
-
-    int retrieveHandle = 0;
-    beh->GetLocalParameterValue(0, &retrieveHandle);
-
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED && behcontext.CallbackMessage != CKM_BEHAVIORATTACH)
+    if (behcontext.CallbackMessage != CKM_BEHAVIORATTACH && behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
         return CK_OK;
-    if (retrieveHandle)
-    {
-        if (!beh->GetOutputParameterCount())
-            beh->CreateOutputParameter("Constraint", PhysicsConstraintGuid());
-    }
-    else if (beh->GetOutputParameterCount())
-        CKDestroyObject(beh->RemoveOutputParameter(0));
-    return CK_OK;
+    return CKPhysicsManager::RetrieveLink(behcontext.Behavior, 0);
 }

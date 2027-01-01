@@ -27,12 +27,16 @@ int CKPhysicsManager::GetPhysicsObjectCount() const
     return m_PhysicsObjects.Size();
 }
 
-PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity)
+PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity, CKBOOL warn)
 {
     if (!entity)
         return NULL;
     PhysicsObjectTable::Iterator it = m_PhysicsObjects.Find(entity->GetID());
-    return it == m_PhysicsObjects.End() ? NULL : *it;
+    if (it != m_PhysicsObjects.End())
+        return *it;
+    if (warn)
+        m_Context->OutputToConsoleEx("You must Physicallize %s ...", entity->GetName());
+    return NULL;
 }
 
 void CKPhysicsManager::RemovePhysicsObject(CK3dEntity *entity)

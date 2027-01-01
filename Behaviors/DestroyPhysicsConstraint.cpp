@@ -49,8 +49,6 @@ CKERROR CreateDestroyPhysicsConstraintProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
-#define CONSTRAINT_HANDLE 0
-
 int DestroyPhysicsConstraint(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -59,17 +57,9 @@ int DestroyPhysicsConstraint(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    int updateParameters = 1;
-    beh->GetLocalParameterValue(0, &updateParameters);
-
-    int constraintHandle = 0;
-    beh->GetInputParameterValue(CONSTRAINT_HANDLE, &constraintHandle);
-
-    man->DestroyLink(constraintHandle, PHYSICS_CONSTRAINT, updateParameters);
+    if (!man->DestroyLink(beh, PHYSICS_CONSTRAINT))
+        return CKBR_OWNERERROR;
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

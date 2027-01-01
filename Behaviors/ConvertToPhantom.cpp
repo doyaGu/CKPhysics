@@ -58,20 +58,19 @@ int ConvertToPhantom(const CKBehaviorContext &behcontext)
 
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
     if (!ent)
-        return CKBR_OWNERERROR;
+        return CKBR_OK;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
+    IVP_Real_Object *o = man->GetBody(ent, TRUE);
+    if (!o)
+        return CKBR_ACTIVATENEXTFRAME;
 
     float extraRadius = 0.5f;
     beh->GetInputParameterValue(EXTRA_RADIUS, &extraRadius);
 
-    IVP_Real_Object *o = man->GetBody(ent);
-    if (!o || o->get_controller_phantom())
+    if (o->get_controller_phantom())
     {
         beh->ActivateInput(0, FALSE);
         beh->ActivateOutput(0, TRUE);

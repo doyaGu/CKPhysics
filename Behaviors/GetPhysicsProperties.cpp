@@ -67,15 +67,13 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
-    IVP_Real_Object *obj = man->GetBody(ent);
-    if (!obj)
-        return CKBR_OK;
+    PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
+    if (!object)
+        return CKBR_OWNERERROR;
+    IVP_Real_Object *obj = object->m_RealObject;
     IVP_Core *core = obj->get_core();
-    IVP_Material_Simple *mat = (IVP_Material_Simple *)(obj->l_default_material);
+    IVP_Material_Simple *mat = (IVP_Material_Simple *)object->m_Material;
 
     CKBOOL fixed = int(core->physical_unmoveable);
     beh->SetOutputParameterValue(0, &fixed);
@@ -85,9 +83,18 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     beh->SetOutputParameterValue(2, &elasticity);
     float mass = float(core->get_mass());
     beh->SetOutputParameterValue(3, &mass);
-    beh->SetOutputParameterValue(4, obj->nocoll_group_ident, int(strlen(obj->nocoll_group_ident)) + 1);
-    VxVector center, worldCenter = PhysicsVector(core->m_world_f_core_last_psi.vv);
-    ent->InverseTransform(&center, &worldCenter);
+    char group[IVP_NO_COLL_GROUP_STRING_LEN + 1];
+    memcpy(group, obj->nocoll_group_ident, IVP_NO_COLL_GROUP_STRING_LEN);
+    group[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
+    beh->SetOutputParameterValue(4, group, int(strlen(group)) + 1);
+    IVP_U_Float_Point massCenter;
+    massCenter.set_to_zero();
+    if (object->m_SurfaceManager)
+        object->m_SurfaceManager->get_mass_center(&massCenter);
+    VxVector center = PhysicsVector(massCenter);
+    for (int i = 0; i < 3; ++i)
+        if (object->m_WorldScale[i] != 0.0f)
+            center[i] /= object->m_WorldScale[i];
     beh->SetOutputParameterValue(5, &center);
 
     beh->ActivateInput(0, FALSE);

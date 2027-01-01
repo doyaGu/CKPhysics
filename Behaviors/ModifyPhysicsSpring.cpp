@@ -10,28 +10,6 @@
 #include "CKPhysicsManager.h"
 #include "ivp_controller_stiff_spring.hxx"
 #include "ivp_actuator.hxx"
-#define SPRING_HANDLE 0
-#define LENGTH 1
-#define SPRING_CONSTANT 2
-#define LINEAR_DAMPENING 3
-#define GLOBAL_DAMPENING 4
-
-template <class T> static void ModifyPhysicsSpring(T *s, CKBehavior *beh)
-{
-
-    float length = 1.0f;
-    beh->GetInputParameterValue(LENGTH, &length);
-
-    float springConstant = 0.002f;
-    beh->GetInputParameterValue(SPRING_CONSTANT, &springConstant);
-
-    float linearDampening = 0.1f;
-    beh->GetInputParameterValue(LINEAR_DAMPENING, &linearDampening);
-
-    s->set_len(length);
-    s->set_constant(springConstant);
-    s->set_damp(linearDampening);
-}
 
 CKObjectDeclaration *FillBehaviorModifyPhysicsSpringDecl();
 CKERROR CreateModifyPhysicsSpringProto(CKBehaviorPrototype **pproto);
@@ -75,6 +53,12 @@ CKERROR CreateModifyPhysicsSpringProto(CKBehaviorPrototype **pproto)
     return CK_OK;
 }
 
+#define SPRING_HANDLE 0
+#define LENGTH 1
+#define SPRING_CONSTANT 2
+#define LINEAR_DAMPENING 3
+#define GLOBAL_DAMPENING 4
+
 int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
@@ -83,29 +67,41 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
     int springHandle = 0;
     beh->GetInputParameterValue(SPRING_HANDLE, &springHandle);
 
-    float globalDampening = 0.1f;
-    beh->GetInputParameterValue(GLOBAL_DAMPENING, &globalDampening);
-
     PhysicsLinkTable::Iterator it = man->m_Links.Find(springHandle);
-    if (it != man->m_Links.End() && (*it).kind == PHYSICS_SPRING)
-    {
-        PhysicsLink &l = *it;
+    if (it == man->m_Links.End() || (*it).kind != PHYSICS_SPRING)
+        return CKBR_OWNERERROR;
 
-        if (l.stiff)
-            ModifyPhysicsSpring((IVP_Controller_Stiff_Spring *)(l.ptr), beh);
-        else
-        {
-            IVP_Actuator_Spring *s = (IVP_Actuator_Spring *)(l.ptr);
-            ModifyPhysicsSpring(s, beh);
-            s->set_rel_pos_damp(globalDampening);
-        }
+    float length = 1.0f;
+    beh->GetInputParameterValue(LENGTH, &length);
+
+    float springConstant = 0.002f;
+    beh->GetInputParameterValue(SPRING_CONSTANT, &springConstant);
+
+    float linearDampening = 0.1f;
+    beh->GetInputParameterValue(LINEAR_DAMPENING, &linearDampening);
+
+    PhysicsLink &link = *it;
+    if (link.stiff)
+    {
+        IVP_Controller_Stiff_Spring *spring = (IVP_Controller_Stiff_Spring *)link.ptr;
+        spring->set_len(length);
+        spring->set_constant(springConstant);
+        spring->set_damp(linearDampening);
+    }
+    else
+    {
+        float globalDampening = 0.1f;
+        beh->GetInputParameterValue(GLOBAL_DAMPENING, &globalDampening);
+
+        IVP_Actuator_Spring *spring = (IVP_Actuator_Spring *)link.ptr;
+        spring->set_len(length);
+        spring->set_constant(springConstant);
+        spring->set_damp(linearDampening);
+        spring->set_rel_pos_damp(globalDampening);
     }
 
     beh->ActivateInput(0, FALSE);

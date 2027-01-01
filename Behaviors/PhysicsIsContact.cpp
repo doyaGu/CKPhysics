@@ -57,15 +57,11 @@ int PhysicsIsContact(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     CKContext *context = behcontext.Context;
 
+    beh->ActivateInput(0, FALSE);
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
-        return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
     IVP_Real_Object *o = man->GetBody(ent);
@@ -73,7 +69,6 @@ int PhysicsIsContact(const CKBehaviorContext &behcontext)
     CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
     bool yes = o && man->m_Listener.FindContact(ent->GetID(), other ? other->GetID() : 0) >= 0;
 
-    beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(yes ? 0 : 1, TRUE);
     return CKBR_OK;
 }

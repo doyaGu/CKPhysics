@@ -76,20 +76,16 @@ int PhysicsImpulse(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
-
-    IVP_Real_Object *obj = man->GetBody(ent);
-    if (!obj)
-        return CKBR_OK;
-    IVP_Core *core = obj->get_core();
 
     int settings = 0;
     beh->GetLocalParameterValue(0, &settings);
-    VxVector position, direction;
-    beh->GetInputParameterValue(POSITION, &position);
-    CK3dEntity *referential = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL);
+    VxVector position(0, 0, 0), direction(0, 0, 0);
+    CK3dEntity *referential = NULL;
+    if ((settings & 1) || !(settings & 4))
+    {
+        beh->GetInputParameterValue(POSITION, &position);
+        referential = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL);
+    }
     beh->GetInputParameterValue(DIRECTION, &direction);
     CK3dEntity *directionRef = (CK3dEntity *)beh->GetInputParameterObject(DIRECTION_REF);
     float impulse = 10.0f;
@@ -97,6 +93,10 @@ int PhysicsImpulse(const CKBehaviorContext &behcontext)
     if (settings & 2)
         impulse *= man->m_PhysicsDeltaTime;
 
+    IVP_Real_Object *obj = man->GetBody(ent);
+    if (!obj)
+        return CKBR_OK;
+    IVP_Core *core = obj->get_core();
     VxVector pos = position, vec = direction;
     if (referential)
         referential->Transform(&pos, &position);
@@ -128,28 +128,27 @@ int PhysicsImpulse(const CKBehaviorContext &behcontext)
     return CKBR_OK;
 }
 
-static void SetInputParameter(CKBehavior *beh, int i, CKSTRING name, CKGUID guid)
-{
-    if (i >= beh->GetInputParameterCount())
-        beh->CreateInputParameter(name, guid);
-    else if (CKParameterIn *p = beh->GetInputParameter(i))
-        p->SetGUID(guid, TRUE, name);
-}
-
 CKERROR PhysicsImpulseCallBack(const CKBehaviorContext &behcontext)
 {
-    CKBehavior *beh = behcontext.Behavior;
+    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
+        return CK_OK;
 
+    CKBehavior *beh = behcontext.Behavior;
     int settings = 0;
     beh->GetLocalParameterValue(0, &settings);
 
-    if (behcontext.CallbackMessage != CKM_BEHAVIORSETTINGSEDITED)
+    CKBOOL twoPositions = (settings & 1) != 0;
+    CKParameterIn *direction = beh->GetInputParameter(DIRECTION);
+    if (direction && direction->GetName() && twoPositions == (strcmp(direction->GetName(), "Direction") == 0))
+    {
+        beh->GetInputParameter(POSITION)->SetGUID(CKPGUID_VECTOR, TRUE, twoPositions ? "Position 1" : "Position");
+        beh->GetInputParameter(REFERENTIAL)->SetGUID(CKPGUID_3DENTITY, TRUE, twoPositions ? "Referential 1" : "Position Ref");
+        direction->SetGUID(CKPGUID_VECTOR, TRUE, twoPositions ? "Position 2" : "Direction");
+        beh->GetInputParameter(DIRECTION_REF)->SetGUID(CKPGUID_3DENTITY, TRUE, twoPositions ? "Referential 2" : "Direction Ref");
         return CK_OK;
-    bool two = (settings & 1) != 0;
-    SetInputParameter(beh, 0, two ? "Position 1" : "Position", CKPGUID_VECTOR);
-    SetInputParameter(beh, 1, two ? "Referential 1" : "Position Ref", CKPGUID_3DENTITY);
-    SetInputParameter(beh, 2, two ? "Position 2" : "Direction", CKPGUID_VECTOR);
-    SetInputParameter(beh, 3, two ? "Referential 2" : "Direction Ref", CKPGUID_3DENTITY);
-
+    }
+    CKBOOL enable = twoPositions || !(settings & 4);
+    beh->EnableInputParameter(POSITION, enable);
+    beh->EnableInputParameter(REFERENTIAL, enable);
     return CK_OK;
 }
