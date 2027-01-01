@@ -1,5 +1,6 @@
 #include "PhysicsTest.h"
 #include "PhysicsVehicle.h"
+#include <stddef.h>
 
 static void run(CKContext *ctx, CKBehavior *b)
 {
@@ -23,7 +24,8 @@ static void BindCarParameters(CKContext *ctx, CKBehavior *car, int port, int row
         char name[16];
         snprintf(name, sizeof(name), "c%d", j);
         bool vec = port == 0 && j >= 4 && j <= 6;
-        arr->InsertColumn(-1, vec ? CKARRAYTYPE_PARAMETER : CKARRAYTYPE_FLOAT, name,
+        arr->InsertColumn(-1, vec ? CKARRAYTYPE_PARAMETER : (port == 0 && cols == 1 ? CKARRAYTYPE_INT : CKARRAYTYPE_FLOAT),
+                          name,
                           vec ? CKPGUID_VECTOR : CKGUID(0, 0));
     }
     check(arr->GetColumnCount() == cols, "car columns");
@@ -135,6 +137,11 @@ static void CheckCarSettings(CKContext *ctx, int version)
             last = car->GetInputParameter(6);
     }
     check(car->GetInputParameter(4) == last, "retail parameter removal order");
+    car->CallCallbackFunction(CKM_BEHAVIORDETACH);
+    PhysicsVehicle *local = NULL;
+    car->GetLocalParameterValue(0, &local);
+    check(local == state, "detach leaves local value");
+    car->CallCallbackFunction(CKM_BEHAVIORATTACH);
 }
 
 static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames,
@@ -160,8 +167,15 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
 
     car->GetLocalParameterValue(0, &state);
     check(state != NULL, "vehicle state");
-    state->m_Unused1C = 0x3fedcba9;
-    state->m_Unused60 = 0x40123456;
+    if (sizeof(void *) == 4)
+        check(offsetof(PhysicsVehicle, m_CarSystem) == 0x18 && offsetof(PhysicsVehicle, m_GearRatio) == 0x20 &&
+              offsetof(PhysicsVehicle, m_DownForce) == 0x5c && offsetof(PhysicsVehicle, m_SteeringLimit) == 0x64 &&
+              sizeof(PhysicsVehicle) == 0xa8, "vehicle layout");
+    CKBYTE *first = (CKBYTE *)state + offsetof(PhysicsVehicle, m_GearRatio) - sizeof(CKDWORD);
+    CKBYTE *second = (CKBYTE *)state + offsetof(PhysicsVehicle, m_SteeringLimit) - sizeof(CKDWORD);
+    const CKDWORD markers[] = {0x3fedcba9, 0x40123456};
+    memcpy(first, markers, sizeof(CKDWORD));
+    memcpy(second, markers + 1, sizeof(CKDWORD));
 
     if (stop != CarOff)
     {
@@ -209,7 +223,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                     ctx->GetAttributeManager()->GetGlobalAttributeListPtr(attr).Size());
         }
         check(result == CKBR_ACTIVATENEXTFRAME, "car active");
-        check(state->m_Unused1C == 0x3fedcba9 && state->m_Unused60 == 0x40123456, "vehicle storage");
+        check(!memcmp(first, markers, sizeof(CKDWORD)) && !memcmp(second, markers + 1, sizeof(CKDWORD)),
+              "vehicle storage");
         m->PreProcess();
         if (stop != CarOff)
         {
@@ -271,9 +286,17 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 IVP_Real_Object *body = state->m_Chassis;
                 IVP_Car_System *system = state->m_CarSystem;
                 bool removeBody = stop == UnphysicalizeBody || stop == SilentBody;
+                bool attribute = stop == BodyRemoved || stop == WheelRemoved;
+                if (!attribute && (!varied || removeBody || stop == WorldReset))
+                {
+                    car->CallCallbackFunction(CKM_BEHAVIORRESET);
+                    check(!state->m_CarSystem, "release car before destroying parts");
+                    CheckCarAnchors(ctx);
+                    system = NULL;
+                }
                 if (stop == WheelDeleted)
                     ctx->DestroyObject(wheel);
-                else if (stop == BodyRemoved || stop == WheelRemoved)
+                else if (attribute)
                     (stop == BodyRemoved ? chassis : wheel)->RemoveAttribute(type);
                 else if (stop == WorldReset)
                     m->OnCKPostReset();
@@ -288,7 +311,7 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 check(state->m_Chassis == body && state->m_Wheels[0] == wheel && state->m_CarSystem == system,
                       "part removal keeps behavior locals");
                 check(am->GetGlobalAttributeListPtr(type).Size() == (stop == WorldReset ? 0 : 4), "remaining parts");
-                bool ray = varied && !removeBody && stop != WorldReset;
+                bool ray = varied && system != NULL;
                 check(physics->m_RayCars.Size() == (ray ? 1 : 0), "ray controller lifetime");
                 if (ray)
                     check((void *)physics->m_RayCars[0] == system, "same ray controller");
@@ -296,14 +319,14 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
 
             for (int n = 0; n < car->GetInputCount(); ++n)
                 car->ActivateInput(n, FALSE);
-            bool active = stop == WheelRemoved ||
-                          (varied && (stop == WheelDeleted || stop == UnphysicalizeWheel || stop == SilentWheel));
-            check(car->GetFunction()(c) == (active ? CKBR_ACTIVATENEXTFRAME : CKBR_OK), "car after removal");
-            if (active)
-                m->PreProcess();
+            if (stop == BodyRemoved || stop == WheelRemoved)
+                check(car->GetFunction()(c) == CKBR_ACTIVATENEXTFRAME, "car after attribute removal");
+            else if (!state->m_CarSystem)
+                check(car->GetFunction()(c) == CKBR_OK, "car after reset");
             car->CallCallbackFunction(CKM_BEHAVIORRESET);
             check(!state->m_CarSystem, "release controller on behavior reset");
-            check(state->m_Unused1C == 0x3fedcba9 && state->m_Unused60 == 0x40123456, "vehicle storage on reset");
+            check(!memcmp(first, markers, sizeof(CKDWORD)) && !memcmp(second, markers + 1, sizeof(CKDWORD)),
+                  "vehicle storage on reset");
             CheckCarAnchors(ctx);
             m->OnCKPostReset();
             return;

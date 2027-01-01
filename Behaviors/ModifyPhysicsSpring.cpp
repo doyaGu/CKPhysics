@@ -62,13 +62,8 @@ CKERROR CreateModifyPhysicsSpringProto(CKBehaviorPrototype **pproto)
 int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
-    CKContext *context = behcontext.Context;
-
-    CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
-    IVP_Controller *controller = man->GetController(beh);
+    IVP_Controller *controller = NULL;
+    beh->GetInputParameterValue(SPRING_HANDLE, &controller);
     if (!controller)
         return CKBR_OWNERERROR;
 

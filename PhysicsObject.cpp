@@ -34,31 +34,26 @@ PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity, CKBOOL war
             m_Context->OutputToConsoleEx("You must Physicallize %s ...", entity->GetName());
         return NULL;
     }
-    PhysicsObject **object = (PhysicsObject **)parameter->GetWriteDataPtr();
-    return object ? *object : NULL;
+    return *(PhysicsObject **)parameter->GetWriteDataPtr();
 }
 
-int CKPhysicsManager::CreatePhysicsObjectOnParameters(
+PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
     CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall, int concaveCount, CKMesh **concaves,
     float ballRadius, CKSTRING collisionSurface, VxVector *shiftMassCenter, CKBOOL fixed, IVP_Material *material,
     float mass, CKSTRING collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
     const VxVector &rotSpeedDampening, const VxVector &rotInertia, CKBOOL rebuildSurface)
 {
-    if (!target || convexCount < 0 || (convexCount && !convexes) || (concaveCount && !concaves))
-        return CKERR_INVALIDPARAMETER;
-    if (GetPhysicsObject(target))
-        return CKERR_ALREADYPRESENT;
-
-    VxVector scale = PhysicsScale(target);
-    VxVector offset;
+    PhysicsObject *po = new PhysicsObject;
+    po->m_Material = material;
+    po->m_WorldScale = PhysicsScale(target);
     if (shiftMassCenter)
     {
-        offset.Set(shiftMassCenter->x * scale.x, shiftMassCenter->y * scale.y, shiftMassCenter->z * scale.z);
-        shiftMassCenter = &offset;
+        shiftMassCenter->x *= po->m_WorldScale.x;
+        shiftMassCenter->y *= po->m_WorldScale.y;
+        shiftMassCenter->z *= po->m_WorldScale.z;
     }
 
     IVP_Real_Object *obj = NULL;
-    IVP_SurfaceManager *surman = NULL;
     if (useBall || !collisionSurface || !*collisionSurface)
     {
         if (!useBall)
@@ -69,8 +64,8 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
     }
     else
     {
-        surman = GetSurfaceByName(collisionSurface, rebuildSurface);
-        if (!surman)
+        po->m_SurfaceManager = GetSurfaceByName(collisionSurface, rebuildSurface);
+        if (!po->m_SurfaceManager)
         {
             IVP_SurfaceBuilder_Ledge_Soup builder;
             int ledgeCount = 0;
@@ -81,8 +76,11 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 {
                     if (convexes[i])
                     {
-                        if (!AddConvexSurface(&builder, convexes[i], &scale))
-                            return CKERR_INVALIDPARAMETER;
+                        if (!AddConvexSurface(&builder, convexes[i], &po->m_WorldScale))
+                        {
+                            delete po;
+                            return NULL;
+                        }
                         ++ledgeCount;
                     }
                 }
@@ -97,8 +95,11 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 {
                     if (concaves[i])
                     {
-                        if (!AddConcaveSurface(&builder, concaves[i], &scale))
-                            return CKERR_INVALIDPARAMETER;
+                        if (!AddConcaveSurface(&builder, concaves[i], &po->m_WorldScale))
+                        {
+                            delete po;
+                            return NULL;
+                        }
                         ++ledgeCount;
                     }
                 }
@@ -111,9 +112,10 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 IVP_Compact_Surface *compactSurface = builder.compile(&options);
                 if (compactSurface)
                 {
-                    surman = new IVP_SurfaceManager_Polygon(compactSurface);
-                    if (surman)
-                        AddCollisionSurface(collisionSurface, surman, compactSurface, FALSE, rebuildSurface);
+                    po->m_SurfaceManager = new IVP_SurfaceManager_Polygon(compactSurface);
+                    if (po->m_SurfaceManager)
+                        AddCollisionSurface(collisionSurface, po->m_SurfaceManager, compactSurface, FALSE,
+                                            rebuildSurface);
                     else
                         ivp_free_aligned(compactSurface);
                 }
@@ -124,40 +126,28 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
             }
         }
 
-        if (!surman)
-            return CKERR_INVALIDPARAMETER;
+        if (!po->m_SurfaceManager)
+        {
+            delete po;
+            return NULL;
+        }
 
         obj =
             CreatePhysicsPolygon(target->GetName(), mass, material, linearSpeedDampening, rotSpeedDampening, rotInertia,
-                                 target, startFrozen, fixed, collisionGroup, enableCollision, surman, shiftMassCenter);
-    }
-
-    if (!obj)
-    {
-        m_Context->OutputToConsoleEx("Error: failed to create physics object for %s !\n", target->GetName());
-        return CKERR_INVALIDPARAMETER;
+                                 target, startFrozen, fixed, collisionGroup, enableCollision, po->m_SurfaceManager,
+                                 shiftMassCenter);
     }
 
     // IVP reserves the last byte for a terminator. Retail compares all eight bytes.
     if (collisionGroup && strlen(collisionGroup) >= IVP_NO_COLL_GROUP_STRING_LEN)
         memcpy(obj->nocoll_group_ident, collisionGroup, IVP_NO_COLL_GROUP_STRING_LEN);
 
-    PhysicsObject *po = new PhysicsObject;
-    po->m_SurfaceManager = surman;
     po->m_RealObject = obj;
-    po->m_Material = material;
-    po->m_WorldScale = scale;
     target->SetAttribute(m_ObjectType);
     obj->client_data = target;
-    CKParameterOut *parameter = target->GetAttributeParameter(m_ObjectType);
-    if (!parameter || parameter->SetValue(&po, sizeof(po)) != CK_OK)
-    {
-        obj->delete_silently();
-        delete po;
-        target->RemoveAttribute(m_ObjectType);
-        return CKERR_INVALIDPARAMETER;
-    }
-    return CK_OK;
+    po->m_LastTick = CKDWORD(-1);
+    target->GetAttributeParameter(m_ObjectType)->SetValue(&po, sizeof(po));
+    return po;
 }
 
 IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float ballRadius, IVP_Material *material,

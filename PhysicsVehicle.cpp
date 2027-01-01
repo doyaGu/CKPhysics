@@ -3,90 +3,70 @@
 #include "PhysicsCarSystem.h"
 #include "PhysicsRayCar.h"
 #include "ivp_cache_object.hxx"
+#include "ivu_fpu.hxx"
 #include "VxScalar.h"
 #include <math.h>
 #include <string.h>
+#include <stdio.h>
+
+class PhysicsCarNames
+{
+public:
+    PhysicsCarNames() : m_Surface(NULL), m_Group(NULL) {}
+    ~PhysicsCarNames()
+    {
+        delete[] m_Surface;
+        delete[] m_Group;
+    }
+
+    void SetSurface(CK3dEntity *entity)
+    {
+        delete[] m_Surface;
+        m_Surface = NULL;
+        CKMesh *mesh = entity->GetCurrentMesh();
+        if (mesh)
+        {
+            m_Surface = new char[strlen(mesh->GetName()) + 16];
+            sprintf(m_Surface, "%s_Surface", mesh->GetName());
+        }
+    }
+
+    void SetGroup(CK3dEntity *entity)
+    {
+        delete[] m_Group;
+        const char *name = entity->GetName();
+        size_t length = strlen(name);
+        m_Group = new char[length + 1];
+        strcpy(m_Group, name);
+        if (length > IVP_NO_COLL_GROUP_STRING_LEN)
+            m_Group[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
+    }
+
+    char *m_Surface;
+    char *m_Group;
+};
 
 void PhysicsVehicle::Reset()
 {
-    if (m_CarSystem)
-    {
-        if (!m_Raycast)
-            ((PhysicsCarSystem *)m_CarSystem)->Release(m_PhysicsManager);
-        else if (m_PhysicsManager->m_RayCars.IsHere((PhysicsRayCar *)m_CarSystem))
-            delete m_CarSystem;
-        m_CarSystem = NULL;
-    }
-}
-
-// CK parameter columns can contain vectors as well as scalars.
-template <class T> static T ReadCarValue(CKDataArray *data, int row, int col, T fallback)
-{
-    if (!data || row >= data->GetRowCount() || col >= data->GetColumnCount())
-        return fallback;
-    CK_ARRAYTYPE type = data->GetColumnType(col);
-    if (type == CKARRAYTYPE_PARAMETER)
-    {
-        if (!data->GetElement(row, col))
-            return fallback;
-        CKParameter *p = reinterpret_cast<CKParameter *>(*data->GetElement(row, col));
-        if (!p || p->GetDataSize() != sizeof(T))
-            return fallback;
-    }
-    else if (type != CKARRAYTYPE_FLOAT || sizeof(T) != sizeof(float))
-        return fallback;
-    data->GetElementValue(row, col, &fallback);
-    return fallback;
-}
-
-static CKDataArray *CarArray(CKBehavior *beh, int i)
-{
-    return (CKDataArray *)(beh->GetInputParameterObject(i));
+    delete m_CarSystem;
+    m_CarSystem = NULL;
 }
 
 static CKBOOL ReadCarInput(CKBehavior *beh, int i)
 {
-    if (i >= beh->GetInputCount() || !beh->IsInputActive(i))
+    if (!beh->IsInputActive(i))
         return FALSE;
     beh->ActivateInput(i, FALSE);
     return TRUE;
 }
 
-static IVP_Real_Object *BuildCarPart(CKPhysicsManager *world, CKDataArray *chassis, CKDataArray *axles, char *group,
-                                     CK3dEntity *obj, int index, float radius, CKBOOL fixed)
+float PhysicsVehicle::GetWheelRadius(int i)
 {
-    if (IVP_Real_Object *existing = world->GetBody(obj))
-        return existing;
-    if (index >= 0 && radius <= 0)
-        return NULL;
-    bool wheel = index >= 0;
-    CKDataArray *table = wheel ? axles : chassis;
-    int row = wheel ? index / 2 : 0;
-    CKMesh *mesh = obj->GetCurrentMesh();
-    if (!wheel && !mesh)
-        return NULL;
-    VxVector center(0, 0, 0);
-    VxVector shift = wheel ? center : ReadCarValue(chassis, 0, 6, VxVector(0, -.3f, 0));
-    float damp = ReadCarValue(axles, row, 4, .02f);
-    float inertia = ReadCarValue(axles, row, 5, row ? 1.7f : .9f);
-    VxVector rotation = wheel ? VxVector(damp, damp, damp) : ReadCarValue(chassis, 0, 4, VxVector(.1f, .1f, .1f));
-    VxVector factor = wheel ? VxVector(inertia, inertia, inertia) : ReadCarValue(chassis, 0, 5, VxVector(1, 1, 1));
-    IVP_Material_Simple *m = new IVP_Material_Simple(ReadCarValue(table, row, 1, wheel ? 2.5f : .4f),
-                                                     ReadCarValue(table, row, 2, wheel ? .2f : 1.0f));
-    XString surface;
-    if (mesh && mesh->GetName())
-        surface = mesh->GetName();
-    surface += "_Surface";
-    int result = world->CreatePhysicsObjectOnParameters(
-        obj, wheel ? 0 : 1, &mesh, wheel, 0, NULL, radius, surface.Str(), wheel ? NULL : &shift, fixed, m,
-        ReadCarValue(table, row, 0, wheel ? .1f : .6f), group, FALSE, TRUE,
-        ReadCarValue(table, row, 3, wheel ? 0.0f : .1f), rotation, factor, FALSE);
-    if (result != CK_OK)
-    {
-        delete m;
-        return NULL;
-    }
-    return world->GetBody(obj);
+    CK3dEntity *wheel = m_Wheels[i];
+    if (!wheel)
+        return 0.0f;
+    const VxBbox &box = wheel->GetBoundingBox(TRUE);
+    return fabsf(box.Min.y) * PhysicsScale(wheel).y;
 }
 
 int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
@@ -95,12 +75,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
-    CK3dEntity *e = (CK3dEntity *)(beh->GetOwner());
-    if (!e)
-        return CKBR_OWNERERROR;
+    CK3dEntity *e = (CK3dEntity *)beh->GetOwner();
 
     if (beh->IsInputActive(1))
     {
@@ -115,11 +90,9 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
         }
         if (mask & 2)
         {
-            CKAttributeManager *am = context->GetAttributeManager();
-            const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(man->m_ObjectType);
             for (int i = 0; i < 4; ++i)
             {
-                if (m_Wheels[i] && objects.IsHere(m_Wheels[i]))
+                if (m_Wheels[i])
                     man->RemoveBody(m_Wheels[i]);
                 m_Wheels[i] = NULL;
             }
@@ -133,49 +106,105 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
         m_ControlIndex = beh->GetVersion() >= 0x30000 ? 5 : 4;
         if (!m_CarSystem)
         {
-            CKDataArray *chassis = CarArray(beh, 0);
+            CKDataArray *chassis = (CKDataArray *)beh->GetInputParameterObject(0);
             if (!chassis)
             {
                 context->OutputToConsole((CKSTRING)"You must provide a BODY Data Array", TRUE);
                 return CKBR_OK;
             }
-            m_Mass = ReadCarValue(chassis, 0, 0, .6f);
-            m_DownForce = ReadCarValue(chassis, 0, 9, -.5f);
-            m_AirSteering = ReadCarValue(chassis, 0, 11, 2.5f);
-            m_TiltCos = (float)cos(ReadCarValue(chassis, 0, 12, .45f));
-            m_AirRotation = ReadCarValue(chassis, 0, 13, 12.5f);
-            m_AirDamping = ReadCarValue(chassis, 0, 14, 15.0f);
-            float airSpeed = ReadCarValue(chassis, 0, 15, 10.0f);
+            m_Mass = .6f;
+            float friction = .4f, elasticity = 1.0f, damping = .1f;
+            VxVector rotation(.1f, .1f, .1f), inertia(1, 1, 1), center(0, -.3f, 0);
+            float counterTorque = .03f, extraGravity = -.2f, downForceOffset = -.2f;
+            m_DownForce = -.5f;
+            m_AirSteering = 2.5f;
+            float tilt = .45f;
+            m_AirRotation = 12.5f;
+            m_AirDamping = 15.0f;
+            float airSpeed = 10.0f;
+            chassis->GetElementValue(0, 0, &m_Mass);
+            chassis->GetElementValue(0, 1, &friction);
+            chassis->GetElementValue(0, 2, &elasticity);
+            chassis->GetElementValue(0, 3, &damping);
+            chassis->GetElementValue(0, 4, &rotation);
+            chassis->GetElementValue(0, 5, &inertia);
+            chassis->GetElementValue(0, 6, &center);
+            chassis->GetElementValue(0, 7, &counterTorque);
+            chassis->GetElementValue(0, 8, &extraGravity);
+            chassis->GetElementValue(0, 9, &m_DownForce);
+            chassis->GetElementValue(0, 10, &downForceOffset);
+            chassis->GetElementValue(0, 11, &m_AirSteering);
+            chassis->GetElementValue(0, 12, &tilt);
+            m_TiltCos = (float)cos(tilt);
+            chassis->GetElementValue(0, 13, &m_AirRotation);
+            chassis->GetElementValue(0, 14, &m_AirDamping);
+            chassis->GetElementValue(0, 15, &airSpeed);
             m_AirSpeedSquared = airSpeed * airSpeed;
 
-            CKDataArray *axles = CarArray(beh, 1);
+            CKDataArray *axles = (CKDataArray *)beh->GetInputParameterObject(1);
             if (!axles)
             {
                 context->OutputToConsole((CKSTRING)"You must provide a WHEEL & SUSPENSION Data Array", TRUE);
                 return CKBR_OK;
             }
-            m_WheelMass[0] = ReadCarValue(axles, 0, 0, .1f);
-            m_WheelMass[1] = ReadCarValue(axles, 1, 0, .1f);
+            m_WheelMass[0] = m_WheelMass[1] = .1f;
+            float wheelFriction[2] = {2.5f, 2.5f};
+            float wheelElasticity[2] = {.2f, .2f};
+            float wheelDamping[2] = {0, 0};
+            float wheelRotation[2] = {.02f, .02f};
+            float wheelInertia[2] = {.9f, 1.7f};
+            float spring[2] = {14, 10};
+            float springDamping[2] = {5, 3};
+            float compression[2] = {.2f, .2f};
+            float maxForce[2] = {6, 6};
+            float stabilizer[2] = {15, 3};
+            for (int i = 0; i < 2; ++i)
+            {
+                axles->GetElementValue(i, 0, &m_WheelMass[i]);
+                axles->GetElementValue(i, 1, &wheelFriction[i]);
+                axles->GetElementValue(i, 2, &wheelElasticity[i]);
+                axles->GetElementValue(i, 3, &wheelDamping[i]);
+                axles->GetElementValue(i, 4, &wheelRotation[i]);
+                axles->GetElementValue(i, 5, &wheelInertia[i]);
+                axles->GetElementValue(i, 6, &spring[i]);
+                axles->GetElementValue(i, 7, &springDamping[i]);
+                axles->GetElementValue(i, 8, &compression[i]);
+                axles->GetElementValue(i, 9, &maxForce[i]);
+                axles->GetElementValue(i, 10, &stabilizer[i]);
+            }
 
-            CKDataArray *engine = CarArray(beh, 2);
+            CKDataArray *engine = (CKDataArray *)beh->GetInputParameterObject(2);
             if (!engine)
             {
                 context->OutputToConsole((CKSTRING)"You must provide a ENGINE & STEERING Data Array", TRUE);
                 return CKBR_OK;
             }
-            m_SteeringLimit = ReadCarValue(engine, 0, 0, .7f);
-            m_SteeringSpeed = ReadCarValue(engine, 0, 1, 30.0f);
-            m_SteeringRate = ReadCarValue(engine, 0, 2, .0015f);
-            m_EnginePower = ReadCarValue(engine, 0, 3, .12f);
-            m_MinRPM = ReadCarValue(engine, 0, 4, 1500.0f);
-            m_MaxRPM = ReadCarValue(engine, 0, 5, 4000.0f);
-            m_FrontDrive = ReadCarValue(engine, 0, 6, .2f);
-            m_MaxSpeed = ReadCarValue(engine, 0, 7, 180.0f);
-            m_BrakeForce[0] = ReadCarValue(engine, 0, 8, .5f);
-            m_BrakeForce[1] = ReadCarValue(engine, 0, 9, 1.5f);
+            m_SteeringLimit = .7f;
+            engine->GetElementValue(0, 0, &m_SteeringLimit);
+            m_SteeringSpeed = 30.0f;
+            engine->GetElementValue(0, 1, &m_SteeringSpeed);
+            m_SteeringRate = .0015f;
+            engine->GetElementValue(0, 2, &m_SteeringRate);
+            m_EnginePower = .12f;
+            engine->GetElementValue(0, 3, &m_EnginePower);
+            m_MinRPM = 1500.0f;
+            engine->GetElementValue(0, 4, &m_MinRPM);
+            m_MaxRPM = 4000.0f;
+            engine->GetElementValue(0, 5, &m_MaxRPM);
+            m_FrontDrive = .2f;
+            engine->GetElementValue(0, 6, &m_FrontDrive);
+            m_MaxSpeed = 180.0f;
+            engine->GetElementValue(0, 7, &m_MaxSpeed);
+            m_BrakeForce[0] = .5f;
+            engine->GetElementValue(0, 8, &m_BrakeForce[0]);
+            m_BrakeForce[1] = 1.5f;
+            engine->GetElementValue(0, 9, &m_BrakeForce[1]);
             const float ratios[5] = {3.8f, 2.2f, 1.3f, 1.0f, .8f};
             for (int i = 0; i < 5; ++i)
-                m_GearRatio[i] = ReadCarValue(engine, 0, 10 + i, ratios[i]);
+            {
+                m_GearRatio[i] = ratios[i];
+                engine->GetElementValue(0, 10 + i, &m_GearRatio[i]);
+            }
             m_Steering = 0;
             m_Gear = 0;
             m_Handbrake = FALSE;
@@ -186,21 +215,32 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             m_Ackerman = flags & 4;
             m_Manual = beh->GetVersion() <= 0x10000 ? TRUE : flags & 8;
 
-            IVP_Template_Car_System t(4, 2);
-            char group[IVP_NO_COLL_GROUP_STRING_LEN + 1];
-            strncpy(group, e->GetName() ? e->GetName() : "", IVP_NO_COLL_GROUP_STRING_LEN);
-            group[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
-
-            if (!man->GetEnvironment())
-                return CKBR_GENERICERROR;
             man->SetPhysicsPrecision();
-            t.car_body = BuildCarPart(man, chassis, axles, group, e, -1, 0, FALSE);
-            if (!t.car_body)
+            PhysicsCarNames names;
+            PhysicsObject *body = man->GetPhysicsObject(e);
+            names.SetGroup(e);
+            if (!body)
             {
-                man->RestorePrecision();
-                return CKBR_OWNERERROR;
+                CKMesh *mesh = e->GetCurrentMesh();
+                if (!mesh)
+                {
+                    man->RestorePrecision();
+                    return CKBR_OWNERERROR;
+                }
+                names.SetSurface(e);
+                IVP_Material_Simple *material = new IVP_Material_Simple(friction, elasticity);
+                body = man->CreatePhysicsObjectOnParameters(e, 1, &mesh, FALSE, 0, NULL, 0, names.m_Surface, &center,
+                                                            FALSE, material, m_Mass, names.m_Group, FALSE, TRUE,
+                                                            damping, rotation, inertia, FALSE);
+                if (!body)
+                {
+                    delete material;
+                    man->RestorePrecision();
+                    return CKBR_OWNERERROR;
+                }
             }
-            m_Chassis = t.car_body;
+            m_Chassis = body->m_RealObject;
+            PhysicsObject *wheels[4] = {NULL, NULL, NULL, NULL};
             const char *labels[] = {"FL", "FR", "BL", "BR"};
             for (int i = 0; i < e->GetChildrenCount(); ++i)
             {
@@ -213,73 +253,81 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                 if (wheel == 4)
                     continue;
                 m_Wheels[wheel] = child;
-                float radius = fabsf(child->GetBoundingBox(TRUE).Min.y) * PhysicsScale(child).y;
-                t.car_wheel[wheel] = BuildCarPart(man, chassis, axles, group, child, wheel, radius, m_Raycast);
-                if (!t.car_wheel[wheel])
+                wheels[wheel] = man->GetPhysicsObject(child);
+                if (!wheels[wheel])
                 {
-                    man->RestorePrecision();
-                    return CKBR_OWNERERROR;
+                    int row = wheel / 2;
+                    IVP_Material_Simple *material = new IVP_Material_Simple(wheelFriction[row], wheelElasticity[row]);
+                    float radius = GetWheelRadius(wheel);
+                    names.SetSurface(child);
+                    float d = wheelRotation[row], f = wheelInertia[row];
+                    wheels[wheel] = man->CreatePhysicsObjectOnParameters(
+                        child, 0, NULL, TRUE, 0, NULL, radius, names.m_Surface, NULL, m_Raycast, material,
+                        m_WheelMass[row], names.m_Group, FALSE, TRUE, wheelDamping[row], VxVector(d, d, d),
+                        VxVector(f, f, f), FALSE);
+                    if (!wheels[wheel])
+                    {
+                        delete material;
+                        man->RestorePrecision();
+                        return CKBR_OWNERERROR;
+                    }
                 }
                 if (wheel == 2)
-                    m_Radius = radius;
+                    m_Radius = GetWheelRadius(2);
             }
 
-            t.body_counter_torque_factor = ReadCarValue(chassis, 0, 7, .03f);
+            IVP_Template_Car_System t(4, 2);
+            t.car_body = m_Chassis;
+            t.body_counter_torque_factor = counterTorque;
             t.fast_turn_factor = 1.0f;
             const VxScalarContext math;
             const IVP_U_Point *g = man->GetEnvironment()->get_gravity();
             VxScalar magnitude =
                 (math.Load(g->k[0]) * g->k[0] + math.Load(g->k[1]) * g->k[1] + math.Load(g->k[2]) * g->k[2])
                     .SquareRoot();
-            t.extra_gravity_force_value = (magnitude * m_Mass * ReadCarValue(chassis, 0, 8, -.2f)).ToFloat();
-            t.body_down_force_vertical_offset = ReadCarValue(chassis, 0, 10, -.2f);
+            t.extra_gravity_force_value = (magnitude * m_Mass * extraGravity).ToFloat();
+            t.body_down_force_vertical_offset = downForceOffset;
             for (int i = 0; i < 4; ++i)
             {
-                IVP_Real_Object *wheel = t.car_wheel[i];
-                if (!wheel || wheel->get_geom_radius() <= 0)
+                if (!wheels[i])
                 {
                     man->RestorePrecision();
                     return CKBR_OWNERERROR;
                 }
+                IVP_Real_Object *wheel = t.car_wheel[i] = wheels[i]->m_RealObject;
                 t.friction_of_wheel[i] = (float)wheel->l_default_material->get_friction_factor();
                 t.wheel_radius[i] = wheel->get_geom_radius();
                 VxVector local;
                 m_Wheels[i]->GetPosition(&local, e);
-                const VxVector &s = man->GetPhysicsObject(e)->m_WorldScale;
+                const VxVector &s = body->m_WorldScale;
                 t.wheel_pos_Bos[i].set(local.x * s.x, local.y * s.y, local.z * s.z);
                 int row = i / 2;
-                t.spring_constant[i] = ReadCarValue(axles, row, 6, row ? 10.0f : 14.0f);
-                t.spring_dampening[i] = ReadCarValue(axles, row, 7, row ? 3.0f : 5.0f);
-                t.spring_dampening_compression[i] = ReadCarValue(axles, row, 8, .2f);
-                t.max_body_force[i] = ReadCarValue(axles, row, 9, 6.0f);
-                t.stabilizer_constant[row] = ReadCarValue(axles, row, 10, row ? 3.f : 15.f);
+                t.spring_constant[i] = spring[row];
+                t.spring_dampening[i] = springDamping[row];
+                t.spring_dampening_compression[i] = compression[row];
+                t.max_body_force[i] = maxForce[row];
+                t.stabilizer_constant[row] = stabilizer[row];
                 if (i < 2)
                     t.wheel_max_rotation_speed[i] =
                         (math.Load(m_MaxSpeed) * .4458333333333333 / t.wheel_radius[i]).ToFloat();
             }
             m_PhysicsManager = man;
-            if (flags & 2)
+            if (m_Raycast)
                 m_CarSystem = new PhysicsRayCar(man, &t);
             else
-                m_CarSystem = CreateCarSystem(man->GetEnvironment(), &t);
-
-            if (!m_CarSystem)
             {
-                man->RestorePrecision();
-                return CKBR_OWNERERROR;
+                IVP_FPU_Precision_Scope precision(53);
+                m_CarSystem = new PhysicsCarSystem(man->GetEnvironment(), &t);
             }
             beh->ActivateOutput(0, TRUE);
         }
     }
-    if (!m_CarSystem || man->GetBody(e) != m_Chassis)
-        return CKBR_OK;
-    if (m_Raycast)
+
+    if (!m_CarSystem)
     {
-        if (!man->m_RayCars.IsHere((PhysicsRayCar *)m_CarSystem))
-            return CKBR_OK;
-    }
-    else if (!((PhysicsCarSystem *)m_CarSystem)->HasSolver(man))
+        man->RestorePrecision();
         return CKBR_OK;
+    }
     Update(behcontext);
     m_Chassis->ensure_in_simulation();
     man->RestorePrecision();
@@ -472,8 +520,8 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
     cache->remove_reference();
     m_CarSystem->change_body_downforce(downforce);
     m_CarSystem->update_body_countertorque();
-    CKDataArray *skid = CarArray(beh, 4);
-    if (skid && skid->GetRowCount() >= 4 && skid->GetColumnCount() >= 2)
+    CKDataArray *skid = (CKDataArray *)beh->GetInputParameterObject(4);
+    if (skid)
     {
         IVP_Wheel_Skid_Info info[4];
         m_CarSystem->get_skid_info(info);
@@ -482,23 +530,25 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
             IVP_U_Float_Point &p = info[i].last_contact_position_ws;
             VxVector v(p.k[0], p.k[1], p.k[2]);
             float value = info[i].last_skid_value;
-            skid->SetElementValue(i, 0, &value, sizeof(value));
-            skid->SetElementValue(i, 1, &v, sizeof(v));
+            skid->SetElementValue(i, 0, &value);
+            skid->SetElementValue(i, 1, &v);
         }
-        if (skid->GetColumnCount() >= 3)
+        if (rayCar)
         {
-            IVP_U_Float_Point up(0, 1, 0), normal;
-            if (!rayCar)
-                m_Chassis->transform_vector_to_world_coords(&up, &normal);
             for (int i = 0; i < 4; ++i)
             {
-                if (rayCar)
-                    normal = rayCar->m_Normal[i];
-                VxVector n(normal.k[0], normal.k[1], normal.k[2]);
-                skid->SetElementValue(i, 2, &n, sizeof(n));
-                if (rayCar && skid->GetColumnCount() >= 4)
-                    skid->SetElementValue(i, 3, &rayCar->m_Friction[i], sizeof(float));
+                VxVector normal = PhysicsVector(rayCar->m_Normal[i]);
+                skid->SetElementValue(i, 2, &normal);
+                skid->SetElementValue(i, 3, &rayCar->m_Friction[i]);
             }
+        }
+        else
+        {
+            IVP_U_Float_Point up(0, 1, 0), normal;
+            m_Chassis->transform_vector_to_world_coords(&up, &normal);
+            VxVector n = PhysicsVector(normal);
+            for (int i = 0; i < 4; ++i)
+                skid->SetElementValue(i, 2, &n);
         }
     }
 }

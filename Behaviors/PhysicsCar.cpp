@@ -74,12 +74,12 @@ CKERROR CreatePhysicsCarProto(CKBehaviorPrototype **pproto)
 
 int PhysicsCar(const CKBehaviorContext &behcontext)
 {
-    CKParameterLocal *state = behcontext.Behavior->GetLocalParameter(0);
-    if (!state || state->GetDataSize() != sizeof(PhysicsVehicle *))
+    CKBehavior *beh = behcontext.Behavior;
+    if (!beh->GetOwner())
         return CKBR_OWNERERROR;
 
     PhysicsVehicle *car = NULL;
-    state->GetValue(&car);
+    beh->GetLocalParameterValue(0, &car);
     if (!car)
         return CKBR_OWNERERROR;
     return car->Execute(behcontext);
@@ -100,8 +100,6 @@ CKERROR PhysicsCarCallBack(const CKBehaviorContext &behcontext)
     case CKM_BEHAVIORDETACH:
         beh->GetLocalParameterValue(0, &car);
         delete car;
-        car = NULL;
-        beh->SetLocalParameterValue(0, &car, sizeof(car));
         return CK_OK;
     case CKM_BEHAVIORRESET:
         beh->GetLocalParameterValue(0, &car);

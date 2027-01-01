@@ -61,13 +61,7 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
     if (!object)
         return CKBR_OWNERERROR;
@@ -88,13 +82,10 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     group[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
     beh->SetOutputParameterValue(4, group, int(strlen(group)) + 1);
     IVP_U_Float_Point massCenter;
-    massCenter.set_to_zero();
-    if (object->m_SurfaceManager)
-        object->m_SurfaceManager->get_mass_center(&massCenter);
+    obj->get_surface_manager()->get_mass_center(&massCenter);
     VxVector center = PhysicsVector(massCenter);
     for (int i = 0; i < 3; ++i)
-        if (object->m_WorldScale[i] != 0.0f)
-            center[i] /= object->m_WorldScale[i];
+        center[i] /= object->m_WorldScale[i];
     beh->SetOutputParameterValue(5, &center);
 
     beh->ActivateInput(0, FALSE);

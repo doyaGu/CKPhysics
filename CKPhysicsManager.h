@@ -155,21 +155,16 @@ public:
     static void OnPhysicsAttribute(CKAttributeType, CKBOOL, CKBeObject *, void *);
     void SetPhysicsPrecision();
     void RestorePrecision();
-    CKBOOL IsBodyInWorld(IVP_Real_Object *body) const;
-    CKBOOL IsControllerInWorld(IVP_Controller *controller) const;
-    IVP_Controller *GetController(CKBehavior *beh);
     IVP_Controller *ReleaseController(CKBehavior *beh);
     void AddSpring(IVP_Actuator_Two_Point *spring, IVP_Template_Two_Point *tmpl);
     static CKERROR RetrieveLink(CKBehavior *beh, int setting);
     PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE);
 
-    int CreatePhysicsObjectOnParameters(CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall,
-                                        int concaveCount, CKMesh **concaves, float ballRadius,
-                                        CKSTRING collisionSurface, VxVector *shiftMassCenter, CKBOOL fixed,
-                                        IVP_Material *material, float mass, CKSTRING collisionGroup, CKBOOL startFrozen,
-                                        CKBOOL enableCollision, float linearSpeedDampening,
-                                        const VxVector &rotSpeedDampening, const VxVector &rotInertia,
-                                        CKBOOL rebuildSurface);
+    PhysicsObject *CreatePhysicsObjectOnParameters(
+        CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall, int concaveCount, CKMesh **concaves,
+        float ballRadius, CKSTRING collisionSurface, VxVector *shiftMassCenter, CKBOOL fixed, IVP_Material *material,
+        float mass, CKSTRING collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
+        const VxVector &rotSpeedDampening, const VxVector &rotInertia, CKBOOL rebuildSurface);
 
     IVP_Ball *CreatePhysicsBall(CKSTRING name, float mass, float ballRadius, IVP_Material *material,
                                 float linearSpeedDampening, const VxVector &rotSpeedDampening,

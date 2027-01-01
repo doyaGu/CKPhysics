@@ -183,8 +183,6 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
         if (index >= man->m_Listener->m_Collisions.Size())
             continue;
         const PhysicsCollision &collision = man->m_Listener->m_Collisions[index];
-        if (!man->IsBodyInWorld(collision.m_Objects[0]) || !man->IsBodyInWorld(collision.m_Objects[1]))
-            continue;
         CK3dEntity *x = (CK3dEntity *)collision.m_Objects[0]->client_data;
         CK3dEntity *y = (CK3dEntity *)collision.m_Objects[1]->client_data;
         if (!x || !y)

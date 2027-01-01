@@ -443,14 +443,8 @@ void CKPhysicsManager::OnPhysicsAttribute(CKAttributeType, CKBOOL added, CKBeObj
     PhysicsObject *object = man->GetPhysicsObject(entity, FALSE, TRUE);
     if (!object)
         return;
-    if (man->m_Environment && object->m_RealObject)
-    {
-        // Direct attribute removal leaves the body in the environment.
-        object->m_RealObject->enable_collision_detection(IVP_FALSE);
-        object->m_RealObject->client_data = NULL;
-        object->m_RealObject->l_default_material = NULL;
-    }
     delete object->m_Material;
+    object->m_Material = NULL;
     delete object;
 }
 
@@ -465,17 +459,6 @@ void CKPhysicsManager::RegisterAttributes()
     m_RayMaterial =
         am->RegisterNewAttributeType("Physics Raycast Car Material", CKPGUID_FLOAT, CKCID_MATERIAL, CK_ATTRIBUT_SYSTEM);
     am->SetAttributeCategory(m_RayMaterial, "Physics Manager");
-}
-
-CKBOOL CKPhysicsManager::IsBodyInWorld(IVP_Real_Object *body) const
-{
-    if (!m_Environment || !body)
-        return FALSE;
-    IVP_Cluster *root = m_Environment->get_root_cluster();
-    for (IVP_Object *obj = root->get_first_object_of_cluster(); obj; obj = root->get_next_object_in_cluster(obj))
-        if (obj == body)
-            return TRUE;
-    return FALSE;
 }
 
 CKERROR CKPhysicsManager::SequenceToBeDeleted(CK_ID *, int)
@@ -502,7 +485,6 @@ void CKPhysicsManager::RemoveBody(CK3dEntity *ent, CKBOOL silent)
         object->m_RealObject->delete_silently();
     else
         object->m_RealObject->delete_and_check_vicinity();
-    object->m_RealObject = NULL;
     ent->RemoveAttribute(m_ObjectType);
 }
 
@@ -734,48 +716,10 @@ CKERROR CKPhysicsManager::RetrieveLink(CKBehavior *beh, int setting)
     return CK_OK;
 }
 
-static CKBOOL HasController(IVP_Real_Object *body, IVP_Controller *controller)
-{
-    if (!body)
-        return FALSE;
-    if (body->get_core()->controllers_of_core.index_of(controller) >= 0)
-        return TRUE;
-    // Fixed anchors have no movable core in the controller's core list.
-    for (IVP_Anchor *anchor = body->get_first_anchor(); anchor; anchor = anchor->get_next_anchor())
-        if (anchor->l_actuator == controller)
-            return TRUE;
-    return FALSE;
-}
-
-CKBOOL CKPhysicsManager::IsControllerInWorld(IVP_Controller *controller) const
-{
-    if (!m_Environment || !controller)
-        return FALSE;
-    IVP_Cluster *root = m_Environment->get_root_cluster();
-    for (IVP_Object *obj = root->get_first_object_of_cluster(); obj; obj = root->get_next_object_in_cluster(obj))
-        if (obj->get_type() != IVP_CLUSTER && HasController(obj->to_real(), controller))
-            return TRUE;
-    return FALSE;
-}
-
-IVP_Controller *CKPhysicsManager::GetController(CKBehavior *beh)
-{
-    CKParameterIn *input = beh->GetInputParameter(0);
-    CKParameter *source = input ? input->GetRealSource() : NULL;
-    IVP_Controller *controller = NULL;
-    if (!m_Environment || !source || source->GetDataSize() != sizeof(controller))
-        return NULL;
-    source->GetValue(&controller);
-    if (!controller)
-        return NULL;
-
-    // Destroy can leave other parameters unchanged. Check membership before using a copied pointer.
-    return IsControllerInWorld(controller) ? controller : NULL;
-}
-
 IVP_Controller *CKPhysicsManager::ReleaseController(CKBehavior *beh)
 {
-    IVP_Controller *controller = GetController(beh);
+    IVP_Controller *controller = NULL;
+    beh->GetInputParameterValue(0, &controller);
     if (!controller)
         return NULL;
 
@@ -788,10 +732,8 @@ IVP_Controller *CKPhysicsManager::ReleaseController(CKBehavior *beh)
         for (int i = 0; i < m_Parameters.Size(); ++i)
         {
             CKParameter *parameter = m_Parameters[i];
-            if (!parameter || parameter->GetDataSize() != sizeof(controller))
-                continue;
             IVP_Controller **value = (IVP_Controller **)parameter->GetWriteDataPtr();
-            if (value && *value == controller)
+            if (*value == controller)
                 *value = NULL;
         }
     }

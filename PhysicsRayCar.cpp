@@ -95,8 +95,6 @@ void PhysicsRayCar::update_wheel_positions()
     car_body->calc_m_core_f_object(&core);
     for (int i = 0; i < n_wheels; ++i)
     {
-        if (!m_PhysicsManager->IsBodyInWorld(m_Wheels[i]))
-            continue;
         IVP_Raycast_Car_Wheel &wheel = wheels_of_car[i];
         IVP_U_Float_Point center, local;
         center.add_multiple(&wheel.hp_cs, &wheel.spring_direction_cs, wheel.raycast_dist - wheel.wheel_radius);

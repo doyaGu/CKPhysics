@@ -55,9 +55,6 @@ int DestroyPhysicsConstraint(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     IVP_Controller *controller = man->ReleaseController(beh);
     if (!controller)
         return CKBR_OWNERERROR;

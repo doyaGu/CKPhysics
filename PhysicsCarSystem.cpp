@@ -3,7 +3,6 @@
 #include "ivp_actuator.hxx"
 #include "ivp_constraint_car.hxx"
 #include "ivp_core.hxx"
-#include "ivu_fpu.hxx"
 
 #if defined(_M_IX86)
 typedef char PhysicsCarSystemSize[sizeof(PhysicsCarSystem) == 0x144 ? 1 : -1];
@@ -20,57 +19,27 @@ PhysicsCarSystem::PhysicsCarSystem(IVP_Environment *env, IVP_Template_Car_System
 
 PhysicsCarSystem::~PhysicsCarSystem()
 {
-    if (car_constraint_solver)
-        ReleaseActuators(NULL);
-}
-
-static void DeleteController(IVP_Controller *controller, CKPhysicsManager *manager)
-{
-    if (controller && (!manager || manager->IsControllerInWorld(controller)))
-        delete controller;
-}
-
-void PhysicsCarSystem::ReleaseActuators(CKPhysicsManager *manager)
-{
-    DeleteController(car_act_torque_body, manager);
-    DeleteController(car_act_down_force, manager);
-    DeleteController(car_act_extra_gravity, manager);
-    DeleteController(booster_actuator, manager);
+    delete car_act_torque_body;
+    car_act_torque_body = NULL;
+    delete car_act_down_force;
+    car_act_down_force = NULL;
+    delete car_act_extra_gravity;
+    car_act_extra_gravity = NULL;
+    delete booster_actuator;
+    booster_actuator = NULL;
 
     for (int i = 0; i < 4; ++i)
     {
-        DeleteController(car_spring[i], manager);
-        DeleteController(car_act_torque[i], manager);
-        DeleteController(fix_wheel_constraint[i], manager);
+        delete car_spring[i];
+        car_spring[i] = NULL;
+        delete car_act_torque[i];
+        car_act_torque[i] = NULL;
+        delete fix_wheel_constraint[i];
+        fix_wheel_constraint[i] = NULL;
     }
     for (int i = 0; i < 2; ++i)
-        DeleteController(car_stabilizer[i], manager);
-}
-
-bool PhysicsCarSystem::HasSolver(CKPhysicsManager *manager) const
-{
-    return manager->IsBodyInWorld(car_body) &&
-           car_body->get_core()->controllers_of_core.index_of(car_constraint_solver) >= 0;
-}
-
-void PhysicsCarSystem::Release(CKPhysicsManager *manager)
-{
-    // A deleted core takes the solver and its own actuators with it.
-    if (!HasSolver(manager))
     {
-        car_constraint_solver = NULL;
-        ReleaseActuators(manager);
+        delete car_stabilizer[i];
+        car_stabilizer[i] = NULL;
     }
-    delete this;
-}
-
-IVP_Car_System *CreateCarSystem(IVP_Environment *env, IVP_Template_Car_System *car)
-{
-    // Solve the initial wheel matrix with a 53-bit significand. The PSI loop uses 64 bits.
-    IVP_FPU_Precision_Scope precision(53);
-    PhysicsCarSystem *system = new PhysicsCarSystem(env, car);
-    if (system->IsValid())
-        return system;
-    delete system;
-    return NULL;
 }

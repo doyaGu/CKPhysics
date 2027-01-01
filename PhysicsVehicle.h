@@ -17,6 +17,7 @@ public:
     }
     ~PhysicsVehicle() { Reset(); }
     void Reset();
+    float GetWheelRadius(int i);
     int Execute(const CKBehaviorContext &behcontext);
     void Update(const CKBehaviorContext &behcontext);
 
@@ -24,7 +25,7 @@ public:
     IVP_Real_Object *m_Chassis;
     CK3dEntity *m_Wheels[4];
     IVP_Car_System *m_CarSystem;
-    CKDWORD m_Unused1C;
+    CKDWORD : 32;
     float m_GearRatio[5];
     float m_FrontDrive;
     float m_EnginePower;
@@ -35,7 +36,7 @@ public:
     float m_Mass;
     float m_WheelMass[2];
     float m_DownForce;
-    CKDWORD m_Unused60;
+    CKDWORD : 32;
     float m_SteeringLimit;
     float m_SteeringSpeed;
     float m_SteeringRate;

@@ -299,17 +299,7 @@ IVP_Car_System_Real_Wheels::IVP_Car_System_Real_Wheels(IVP_Environment *env, IVP
 		hard_points.add(&templ->wheel_pos_Bos[i]);
 	}
 
-	IVP_RETURN_TYPE init_res = car_constraint_solver->init_constraint_system(environment, car_body, wheels, hard_points);
-	if (init_res != IVP_OK)
-	{
-		ivp_message("IVP_Car_System_Real_Wheels: failed to initialize constraint system\n");
-		IVP_ASSERT(0);
-		P_DELETE(car_constraint_solver);
-		car_constraint_solver = NULL;
-		n_wheels = 0;
-		n_axis = 1;
-		return;
-	}
+	car_constraint_solver->init_constraint_system(environment, car_body, wheels, hard_points);
 	IVP_Constraint_Solver_Car *cs_car = this->car_constraint_solver;
 
 	/////////////////////////////////////////////////////////////

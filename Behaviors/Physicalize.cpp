@@ -89,55 +89,40 @@ int Physicalize(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
-
-    int convexCount = 1;
-    beh->GetLocalParameterValue(0, &convexCount);
-
-    int concaveCount = 0;
-    beh->GetLocalParameterValue(1, &concaveCount);
-
-    int options = 10;
-    beh->GetLocalParameterValue(2, &options);
-
-    VxVector shiftMassCenter = VxVector(0, 0, 0);
-    if (!(options & 2))
-        beh->GetInputParameterValue(SHIFT_MASS_CENTER, &shiftMassCenter);
-
-    float friction = 0.4f;
-    beh->GetInputParameterValue(FRICTION, &friction);
-
-    float elasticity = 0.5f;
-    beh->GetInputParameterValue(ELASTICITY, &elasticity);
 
     CKBOOL fixed = FALSE;
     beh->GetInputParameterValue(FIXED, &fixed);
-
+    float friction = 0.4f;
+    beh->GetInputParameterValue(FRICTION, &friction);
+    float elasticity = 0.5f;
+    beh->GetInputParameterValue(ELASTICITY, &elasticity);
     float mass = 1.0f;
     beh->GetInputParameterValue(MASS, &mass);
-
+    CKSTRING group = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
     CKBOOL startFrozen = FALSE;
     beh->GetInputParameterValue(START_FROZEN, &startFrozen);
-
     CKBOOL enableCollision = TRUE;
     beh->GetInputParameterValue(ENABLE_COLLISION, &enableCollision);
 
+    int options = 10;
+    beh->GetLocalParameterValue(2, &options);
+    VxVector shiftMassCenter(0, 0, 0);
+    if (!(options & 2))
+        beh->GetInputParameterValue(SHIFT_MASS_CENTER, &shiftMassCenter);
+
     float linearDampening = 0.1f;
     beh->GetInputParameterValue(LINEAR_SPEED_DAMPENING, &linearDampening);
-
     float rotDampening = 0.1f;
     beh->GetInputParameterValue(ROT_SPEED_DAMPENING, &rotDampening);
+    CKSTRING surface = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_SURFACE);
 
-    if (convexCount < 0 || concaveCount < 0 || convexCount > 65535 || concaveCount > 65535)
-        return CKBR_GENERICERROR;
+    int convexCount = 1, concaveCount = 0;
+    beh->GetLocalParameterValue(0, &convexCount);
+    beh->GetLocalParameterValue(1, &concaveCount);
 
     int index = CONVEX;
-    XArray<CKMesh *> convex, concave;
-    convex.Resize(convexCount);
-    concave.Resize(concaveCount);
+    CKMesh **concave = concaveCount > 0 ? new CKMesh *[concaveCount] : NULL;
+    CKMesh **convex = convexCount > 0 ? new CKMesh *[convexCount] : NULL;
     for (int i = 0; i < convexCount; ++i)
         convex[i] = (CKMesh *)beh->GetInputParameterObject(index++);
 
@@ -149,24 +134,25 @@ int Physicalize(const CKBehaviorContext &behcontext)
             radius = 1.0f;
     }
 
-    for (int i = 0; i < concaveCount; ++i)
-        concave[i] = (CKMesh *)beh->GetInputParameterObject(index++);
+    int count = 0;
+    while (count < concaveCount)
+        concave[count++] = (CKMesh *)beh->GetInputParameterObject(index++);
     if (options & 8)
-        concaveCount = -concaveCount;
+        count = -count;
 
-    CKSTRING surface = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_SURFACE);
-    CKSTRING group = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
     VxVector rotation(rotDampening, rotDampening, rotDampening);
     IVP_Material_Simple *material = new IVP_Material_Simple(friction, elasticity);
-    if (man->CreatePhysicsObjectOnParameters(ent, convexCount, convex.Begin(), options & 1, concaveCount,
-                                             concave.Begin(), radius, surface, (options & 2) ? NULL : &shiftMassCenter,
-                                             fixed, material, mass, group, startFrozen, enableCollision,
-                                             linearDampening, rotation, VxVector(1, 1, 1), options & 4) != CK_OK)
+    if (!man->CreatePhysicsObjectOnParameters(ent, convexCount, convex, options & 1, count, concave,
+                                              radius, surface, (options & 2) ? NULL : &shiftMassCenter,
+                                              fixed, material, mass, group, startFrozen, enableCollision,
+                                              linearDampening, rotation, VxVector(1, 1, 1), options & 4))
     {
         delete material;
         context->OutputToConsoleEx("Can't Physicallize %s, try to use another topology", ent->GetName());
     }
 
+    delete[] convex;
+    delete[] concave;
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);
     return CKBR_OK;
@@ -226,8 +212,6 @@ CKERROR PhysicalizeCallBack(const CKBehaviorContext &behcontext)
     {
         int count = 1 - j;
         beh->GetLocalParameterValue(j, &count);
-        if (count < 0 || count > 65535)
-            return CKERR_INVALIDPARAMETER;
         for (int i = 0; i < count; ++i)
         {
             char name[48];

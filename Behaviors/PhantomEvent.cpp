@@ -115,13 +115,10 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
             return CKBR_OK;
         }
     }
-    while (inside.Size())
+    if (inside.Size())
     {
-        IVP_Real_Object *other = inside.Front();
+        beh->SetOutputParameterObject(0, (CK3dEntity *)inside.Front()->client_data);
         inside.PopFront();
-        if (!man->IsBodyInWorld(other))
-            continue;
-        beh->SetOutputParameterObject(0, (CK3dEntity *)other->client_data);
         beh->ActivateOutput(2, TRUE);
         return CKBR_OK;
     }

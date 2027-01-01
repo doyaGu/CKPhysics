@@ -438,21 +438,15 @@ int main(int argc, char **argv)
     if (Surfaces)
         Check(fclose(Surfaces) == 0, "close surfaces");
     fclose(Scene);
-    PhysicsVehicle *vehicles[3];
-    IVP_Car_System *systems[3];
     for (int car = 0; car < 3; ++car)
     {
-        Car[car]->GetLocalParameterValue(0, &vehicles[car]);
-        systems[car] = vehicles[car]->m_CarSystem;
+        PhysicsVehicle *vehicle = NULL;
+        Car[car]->GetLocalParameterValue(0, &vehicle);
+        Car[car]->CallCallbackFunction(CKM_BEHAVIORRESET);
+        Check(!vehicle->m_CarSystem && physics->m_RayCars.Size() == 2 - car, "release ray car");
     }
     manager->OnCKPostReset();
     Check(!physics->m_RayCars.Size() && !physics->m_RayCars.Allocated(), "ray car storage released");
-    for (int car = 0; car < 3; ++car)
-    {
-        Check(vehicles[car]->m_CarSystem == systems[car], "manager reset keeps behavior locals");
-        Car[car]->CallCallbackFunction(CKM_BEHAVIORRESET);
-        Check(!vehicles[car]->m_CarSystem, "behavior reset clears controller");
-    }
     CKCloseContext(Context);
     CKShutdown();
     return 0;

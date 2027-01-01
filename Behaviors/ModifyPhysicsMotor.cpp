@@ -60,13 +60,8 @@ CKERROR CreateModifyPhysicsMotorProto(CKBehaviorPrototype **pproto)
 int ModifyPhysicsMotor(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
-    CKContext *context = behcontext.Context;
-
-    CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
-    IVP_Actuator_Rot_Mot *motor = (IVP_Actuator_Rot_Mot *)man->GetController(beh);
+    IVP_Actuator_Rot_Mot *motor = NULL;
+    beh->GetInputParameterValue(MOTOR_HANDLE, &motor);
     if (!motor)
         return CKBR_OWNERERROR;
 
