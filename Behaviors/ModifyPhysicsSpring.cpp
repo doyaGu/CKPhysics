@@ -71,8 +71,8 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
     int springHandle = 0;
     beh->GetInputParameterValue(SPRING_HANDLE, &springHandle);
 
-    PhysicsLinkTable::Iterator it = man->m_Links.Find(springHandle);
-    if (it == man->m_Links.End() || (*it).kind != PHYSICS_SPRING)
+    IVP_Controller *controller = man->GetController(springHandle, PHYSICS_SPRING);
+    if (!controller)
         return CKBR_OWNERERROR;
 
     float length = 1.0f;
@@ -84,10 +84,9 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
     float linearDampening = 0.1f;
     beh->GetInputParameterValue(LINEAR_DAMPENING, &linearDampening);
 
-    PhysicsLink &link = *it;
-    if (link.stiff)
+    if (controller->get_controller_priority() == IVP_CP_STIFF_SPRINGS)
     {
-        IVP_Controller_Stiff_Spring *spring = (IVP_Controller_Stiff_Spring *)link.ptr;
+        IVP_Controller_Stiff_Spring *spring = (IVP_Controller_Stiff_Spring *)controller;
         spring->set_len(length);
         spring->set_constant(springConstant);
         spring->set_damp(linearDampening);
@@ -97,7 +96,7 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
         float globalDampening = 0.1f;
         beh->GetInputParameterValue(GLOBAL_DAMPENING, &globalDampening);
 
-        IVP_Actuator_Spring *spring = (IVP_Actuator_Spring *)link.ptr;
+        IVP_Actuator_Spring *spring = (IVP_Actuator_Spring *)controller;
         spring->set_len(length);
         spring->set_constant(springConstant);
         spring->set_damp(linearDampening);

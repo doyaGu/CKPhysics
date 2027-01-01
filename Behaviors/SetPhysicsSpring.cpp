@@ -12,6 +12,34 @@
 #include "ivp_controller_stiff_spring.hxx"
 #include "ivp_actuator.hxx"
 
+class PhysicsStiffSpring : public IVP_Controller_Stiff_Spring
+{
+public:
+    PhysicsStiffSpring(CKPhysicsManager *man, IVP_Template_Stiff_Spring *tmpl)
+        : IVP_Controller_Stiff_Spring(man->GetEnvironment(), tmpl), m_Manager(man)
+    {
+        man->AddSpring(this, tmpl);
+    }
+
+    virtual ~PhysicsStiffSpring() { m_Manager->m_Springs.Remove(this); }
+
+    CKPhysicsManager *m_Manager;
+};
+
+class PhysicsSpring : public IVP_Actuator_Spring
+{
+public:
+    PhysicsSpring(CKPhysicsManager *man, IVP_Template_Spring *tmpl)
+        : IVP_Actuator_Spring(man->GetEnvironment(), tmpl, IVP_ACTUATOR_TYPE_SPRING), m_Manager(man)
+    {
+        man->AddSpring(this, tmpl);
+    }
+
+    virtual ~PhysicsSpring() { m_Manager->m_Springs.Remove(this); }
+
+    CKPhysicsManager *m_Manager;
+};
+
 CKObjectDeclaration *FillBehaviorSetPhysicsSpringDecl();
 CKERROR CreateSetPhysicsSpringProto(CKBehaviorPrototype **pproto);
 int SetPhysicsSpring(const CKBehaviorContext &behcontext);
@@ -95,9 +123,6 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
     if (!second)
         return CKBR_ACTIVATENEXTFRAME;
 
-    PhysicsLink link = {PHYSICS_SPRING, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
-                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     VxVector position1(0, 0, 0);
     beh->GetInputParameterValue(POSITION1, &position1);
     CK3dEntity *referential1 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL1);
@@ -119,12 +144,6 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
         referential1->Transform(&start, &position1);
     if (referential2)
         referential2->Transform(&end, &position2);
-    link.localA = start;
-    link.localB = end;
-    if (ent)
-        ent->InverseTransform(&link.localA, &start);
-    if (other)
-        other->InverseTransform(&link.localB, &end);
     IVP_U_Point p = PhysicsPoint(start), q = PhysicsPoint(end);
     IVP_Template_Anchor x, y;
     x.set_anchor_position_ws(o, &p);
@@ -132,8 +151,8 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
 
     CKBOOL stiffSpring = TRUE;
     beh->GetLocalParameterValue(1, &stiffSpring);
-    link.stiff = stiffSpring != 0;
-    if (link.stiff)
+    IVP_Actuator_Two_Point *spring;
+    if (stiffSpring)
     {
         IVP_Template_Stiff_Spring t;
         t.anchors[0] = &x;
@@ -141,7 +160,7 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
         t.spring_len = length;
         t.spring_constant = springConstant;
         t.spring_damp = linearDampening;
-        link.ptr = new IVP_Controller_Stiff_Spring(man->GetEnvironment(), &t);
+        spring = new PhysicsStiffSpring(man, &t);
     }
     else
     {
@@ -155,10 +174,10 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
         t.spring_constant = springConstant;
         t.spring_damp = linearDampening;
         t.rel_pos_damp = globalDampening;
-        link.ptr = man->CreateSpring(&t);
+        spring = new PhysicsSpring(man, &t);
     }
 
-    man->StoreLink(beh, link);
+    man->StoreLink(beh, PHYSICS_SPRING, spring, ent, other);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

@@ -97,9 +97,6 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
     if (!second)
         return CKBR_ACTIVATENEXTFRAME;
 
-    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
-                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     VxBbox translation, rotation;
     translation.Min.Set(0, 0, 0);
     translation.Max.Set(0, 0, 0);
@@ -151,9 +148,8 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
     t.damp_factor = 1.0f;
     beh->GetInputParameterValue(FORCE_FACTOR, &t.force_factor);
     beh->GetInputParameterValue(DAMP_FACTOR, &t.damp_factor);
-    link.ptr = man->CreateConstraint(&t);
-
-    man->StoreLink(beh, link);
+    IVP_Constraint *constraint = man->CreateConstraint(&t);
+    man->StoreLink(beh, PHYSICS_CONSTRAINT, constraint, ent, other);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

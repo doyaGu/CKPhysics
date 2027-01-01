@@ -82,9 +82,6 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     if (!o)
         return CKBR_ACTIVATENEXTFRAME;
 
-    PhysicsLink link = {PHYSICS_MOTOR, ent ? ent->GetID() : 0, 0, NULL, false,
-                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     float maxRotationSpeed = 40.0f;
     beh->GetInputParameterValue(MAX_ROTATION_SPEED, &maxRotationSpeed);
 
@@ -114,9 +111,8 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     t.max_rotation_speed = maxRotationSpeed;
     t.power = power;
     t.max_torque = maxTorque;
-    link.ptr = IVP_Controller_Factory::create_rotmot(man->GetEnvironment(), &t);
-
-    man->StoreLink(beh, link);
+    IVP_Actuator_Rot_Mot *motor = IVP_Controller_Factory::create_rotmot(man->GetEnvironment(), &t);
+    man->StoreLink(beh, PHYSICS_MOTOR, motor, ent, NULL);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

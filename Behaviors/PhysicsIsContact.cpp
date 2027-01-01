@@ -64,11 +64,17 @@ int PhysicsIsContact(const CKBehaviorContext &behcontext)
     if (!man)
         return CKBR_GENERICERROR;
 
-    IVP_Real_Object *o = man->GetBody(ent);
-
-    CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    bool yes = o && man->m_Listener && man->m_Listener->FindContact(ent->GetID(), other ? other->GetID() : 0) >= 0;
-
+    PhysicsObject *object = man->GetPhysicsObject(ent);
+    CKBOOL yes = object && object->m_Contacts.Size();
+    if (yes)
+    {
+        CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
+        if (other)
+        {
+            IVP_Real_Object *body = man->GetBody(other);
+            yes = body && object->m_Contacts.IsHere(body);
+        }
+    }
     beh->ActivateOutput(yes ? 0 : 1, TRUE);
     return CKBR_OK;
 }

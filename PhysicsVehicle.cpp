@@ -7,32 +7,11 @@
 #include <math.h>
 #include <string.h>
 
-void CKPhysicsManager::StopCars(CK_ID id)
-{
-    for (int i = m_Vehicles.Size() - 1; i >= 0; --i)
-    {
-        PhysicsVehicle *car = m_Vehicles[i];
-        CK3dEntity *body = (CK3dEntity *)car->m_Chassis->client_data;
-        CKBOOL stop = !id || (body && body->GetID() == id);
-        for (int j = 0; j < 4; ++j)
-            if (car->m_Wheels[j] && car->m_Wheels[j]->GetID() == id)
-                stop = TRUE;
-        if (stop)
-            car->Reset();
-    }
-}
-
 void PhysicsVehicle::Reset()
 {
     if (m_CarSystem)
     {
-        XArray<PhysicsVehicle *> &cars = m_PhysicsManager->m_Vehicles;
-        for (int i = 0; i < cars.Size(); ++i)
-            if (cars[i] == this)
-            {
-                cars.RemoveAt(i);
-                break;
-            }
+        m_PhysicsManager->UnregisterVehicle(this);
         delete m_CarSystem;
         m_CarSystem = NULL;
     }
@@ -266,7 +245,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     man->RemoveBody(built[n]);
                 return CKBR_GENERICERROR;
             }
-            man->m_Vehicles.PushBack(this);
+            man->RegisterVehicle(this);
             beh->ActivateOutput(0, TRUE);
         }
     }

@@ -9,12 +9,6 @@
 
 #include "CKPhysicsManager.h"
 
-static CK_ID PhysicsObjectID(IVP_Real_Object *o)
-{
-    CK3dEntity *e = (CK3dEntity *)(o->client_data);
-    return e ? e->GetID() : 0;
-}
-
 CKObjectDeclaration *FillBehaviorPhantomEventDecl();
 CKERROR CreatePhantomEventProto(CKBehaviorPrototype **pproto);
 int PhantomEvent(const CKBehaviorContext &behcontext);
@@ -69,7 +63,7 @@ static void StoreIntruders(PhysicsObject *object, IVP_U_Set_Active<IVP_Real_Obje
     {
         IVP_Real_Object *other = (IVP_Real_Object *)set->element_at((*index)--);
         if (other)
-            object->m_Intruders.PushBack(PhysicsObjectID(other));
+            object->m_Contacts.PushBack(other);
     }
     object->m_LastTick = tick + 1;
 }
@@ -93,7 +87,7 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
     }
 
     CKDWORD tick = context->GetTimeManager()->GetMainTickCount();
-    XList<CK_ID> &inside = object->m_Intruders;
+    XList<IVP_Real_Object *> &inside = object->m_Contacts;
     if (beh->IsInputActive(0))
     {
         beh->ActivateInput(0, FALSE);
@@ -114,17 +108,16 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
         IVP_Real_Object *other = (IVP_Real_Object *)set->element_at((*index)--);
         if (!other)
             continue;
-        CK_ID id = PhysicsObjectID(other);
-        if (!inside.Remove(id))
+        if (!inside.Remove(other))
         {
-            beh->SetOutputParameterObject(0, context->GetObject(id));
+            beh->SetOutputParameterObject(0, (CK3dEntity *)other->client_data);
             beh->ActivateOutput(1, TRUE);
             return CKBR_OK;
         }
     }
     if (inside.Size())
     {
-        beh->SetOutputParameterObject(0, context->GetObject(inside.Front()));
+        beh->SetOutputParameterObject(0, (CK3dEntity *)inside.Front()->client_data);
         inside.PopFront();
         beh->ActivateOutput(2, TRUE);
         return CKBR_OK;

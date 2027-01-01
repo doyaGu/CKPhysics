@@ -1,71 +1,71 @@
 #include "CKPhysicsManager.h"
-#include "Convert.h"
 #include "CKTimeManager.h"
-#include "VxScalar.h"
 
-static CK_ID PhysicsObjectID(IVP_Real_Object *o)
+void PhysicsCollisionListener::event_post_collision(IVP_Event_Collision *event)
 {
-    CK3dEntity *e = static_cast<CK3dEntity *>(o->client_data);
-    return e ? e->GetID() : 0;
-}
-
-void PhysicsCollisionListener::event_post_collision(IVP_Event_Collision *e)
-{
-    IVP_Contact_Situation *s = e->contact_situation;
-    CK_ID a = PhysicsObjectID(s->objects[0]), b = PhysicsObjectID(s->objects[1]);
-    if (!a || !b)
+    if (!event)
         return;
-    VxVector n = PhysicsVector(s->surf_normal), v = PhysicsVector(s->speed);
-    const VxScalarContext math;
-    VxScalar dot = math.Load(n.x) * v.x + math.Load(n.y) * v.y + math.Load(n.z) * v.z;
-    if (dot < 0.0f)
-        v = -v;
-    PhysicsHit h = {a, b, n, v, PhysicsVector(s->contact_point_ws), dot.Absolute().ToFloat()};
-    CKDWORD tick = ((CK3dEntity *)s->objects[0]->client_data)->GetCKContext()->GetTimeManager()->GetMainTickCount();
+    IVP_Contact_Situation *contact = event->contact_situation;
+    IVP_Real_Object *first = contact->objects[0];
+    IVP_Real_Object *second = contact->objects[1];
+    if (!first || !second)
+        return;
+
+    PhysicsCollision collision;
+    collision.m_Normal = contact->surf_normal;
+    collision.m_Speed = contact->speed;
+    collision.m_Position = contact->contact_point_ws;
+    collision.m_Objects[0] = first;
+    collision.m_Objects[1] = second;
+    m_Collisions.PushBack(collision);
+
+    CKDWORD tick = m_Manager->m_Context->GetTimeManager()->GetMainTickCount();
     for (int i = 0; i < 2; ++i)
     {
-        CK3dEntity *entity = (CK3dEntity *)s->objects[i]->client_data;
+        CK3dEntity *entity = (CK3dEntity *)contact->objects[i]->client_data;
         PhysicsObject *object = m_Manager->GetPhysicsObject(entity);
         if (!object)
             continue;
-        if (object->m_LastTick != tick || !hits.Size())
+        if (object->m_LastTick != tick)
         {
-            object->m_Collisions.Clear();
+            if (!object->m_Collisions.Allocated())
+                object->m_Collisions.Reserve(1);
+            object->m_Collisions.Resize(0);
             object->m_LastTick = tick;
         }
-        object->m_Collisions.PushBack(hits.Size());
+        object->m_Collisions.PushBack(m_Collisions.Size() - 1);
     }
-    hits.PushBack(h);
 }
 
-int PhysicsCollisionListener::FindContact(CK_ID a, CK_ID b) const
+void PhysicsCollisionListener::event_friction_created(IVP_Event_Friction *event)
 {
-    for (int i = 0; i < contacts.Size(); ++i)
+    if (!event)
+        return;
+    IVP_Real_Object **objects = event->contact_situation->objects;
+    if (!objects[0] || !objects[1])
+        return;
+
+    PhysicsObject *first = m_Manager->GetPhysicsObject((CK3dEntity *)objects[0]->client_data);
+    PhysicsObject *second = m_Manager->GetPhysicsObject((CK3dEntity *)objects[1]->client_data);
+    if (first && second)
     {
-        const PhysicsContactPair &c = contacts[i];
-        if (!b && (c.first == a || c.second == a))
-            return i;
-        if ((c.first == a && c.second == b) || (c.first == b && c.second == a))
-            return i;
+        first->m_Contacts.PushBack(objects[1]);
+        second->m_Contacts.PushBack(objects[0]);
     }
-    return -1;
 }
 
-void PhysicsCollisionListener::event_friction_created(IVP_Event_Friction *e)
+void PhysicsCollisionListener::event_friction_deleted(IVP_Event_Friction *event)
 {
-    IVP_Contact_Situation *s = e->contact_situation;
-    CK_ID a = PhysicsObjectID(s->objects[0]), b = PhysicsObjectID(s->objects[1]);
-    int i = FindContact(a, b);
-    if (i >= 0)
-        ++contacts[i].count;
-    else
-        contacts.PushBack(PhysicsContactPair(a, b));
-}
+    if (!event)
+        return;
+    IVP_Real_Object **objects = event->contact_situation->objects;
+    if (!objects[0] || !objects[1])
+        return;
 
-void PhysicsCollisionListener::event_friction_deleted(IVP_Event_Friction *e)
-{
-    IVP_Contact_Situation *s = e->contact_situation;
-    int i = FindContact(PhysicsObjectID(s->objects[0]), PhysicsObjectID(s->objects[1]));
-    if (i >= 0 && --contacts[i].count <= 0)
-        contacts.RemoveAt(i);
+    PhysicsObject *first = m_Manager->GetPhysicsObject((CK3dEntity *)objects[0]->client_data);
+    PhysicsObject *second = m_Manager->GetPhysicsObject((CK3dEntity *)objects[1]->client_data);
+    if (first)
+        first->m_Contacts.Remove(objects[1]);
+    if (second)
+        second->m_Contacts.Remove(objects[0]);
 }

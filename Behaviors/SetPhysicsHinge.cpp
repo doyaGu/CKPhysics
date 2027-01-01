@@ -78,9 +78,6 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
     if (!second)
         return CKBR_ACTIVATENEXTFRAME;
 
-    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
-                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     IVP_Template_Constraint t;
 
     CK3dEntity *r = (CK3dEntity *)beh->GetInputParameterObject(JOINT_REFERENTIAL);
@@ -93,9 +90,8 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
     IVP_U_Point p = PhysicsPoint(position), axis = PhysicsPoint(dir);
     t.set_hinge_ws(o, &p, &axis, second);
 
-    link.ptr = man->CreateConstraint(&t);
-
-    man->StoreLink(beh, link);
+    IVP_Constraint *constraint = man->CreateConstraint(&t);
+    man->StoreLink(beh, PHYSICS_CONSTRAINT, constraint, ent, other);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

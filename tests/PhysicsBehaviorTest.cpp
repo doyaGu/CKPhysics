@@ -1,4 +1,5 @@
 #include "PhysicsTest.h"
+#include "CKPhysicsManager.h"
 
 static CKContext *Context;
 static CKBaseManager *Manager;
@@ -277,6 +278,15 @@ static void LinkTest(int id, bool world, bool option)
     Execute(b);
     int handle = 0;
     b->GetOutputParameterValue(0, &handle);
+    CKPhysicsManager *physics = (CKPhysicsManager *)Manager;
+    check(physics->m_Springs.Size() == (id == TestSetPhysicsSpring ? 1 : 0), "spring table");
+    if (id == TestSetPhysicsSpring)
+    {
+        PhysicsSpringTable::Iterator it = physics->m_Springs.Begin();
+        check(handle == (int)(size_t)it.GetKey(), "spring handle");
+        check((*it).m_Entities[0] == First && (*it).m_Entities[1] == (world ? NULL : Second), "spring bodies");
+        check((*it).m_Positions[0].x == 0 && (*it).m_Positions[1].x == (world ? 3 : 0), "spring anchors");
+    }
     printf("handle %d\n", handle != 0);
     if (!handle)
         return;
@@ -295,10 +305,46 @@ static void LinkTest(int id, bool world, bool option)
     int update = !option;
     remove->SetLocalParameterValue(0, &update);
     Execute(remove);
+    check(!physics->m_Springs.Size(), "spring removed");
     int input = -1;
     remove->GetInputParameterValue(0, &input);
     b->GetOutputParameterValue(0, &handle);
     printf("after %d %d\n", input != 0, handle != 0);
+}
+
+static void CheckContacts()
+{
+    CKPhysicsManager *physics = (CKPhysicsManager *)Manager;
+    PhysicsObject *first = NULL, *second = NULL;
+    First->GetAttributeParameter(physics->m_ObjectType)->GetValue(&first);
+    Second->GetAttributeParameter(physics->m_ObjectType)->GetValue(&second);
+    check(first && second, "contact bodies");
+
+    int events = 0;
+    for (int i = 0; i < 120; ++i)
+    {
+        Step(1);
+        XArray<PhysicsCollision> &collisions = physics->m_Listener->m_Collisions;
+        if (!collisions.Size())
+            continue;
+        check(collisions.Size() == 1 && collisions.Allocated() == 1, "collision buffer");
+        check(first->m_LastTick == Context->GetTimeManager()->GetMainTickCount() &&
+              first->m_LastTick == second->m_LastTick, "collision tick");
+        check(first->m_Collisions.Size() == 1 && second->m_Collisions.Size() == 1 &&
+              !first->m_Collisions[0] && !second->m_Collisions[0], "collision indices");
+        PhysicsCollision &hit = collisions[0];
+        check((hit.m_Objects[0] == first->m_RealObject && hit.m_Objects[1] == second->m_RealObject) ||
+              (hit.m_Objects[1] == first->m_RealObject && hit.m_Objects[0] == second->m_RealObject), "collision bodies");
+        // The contact point belongs to the first body in the IVP record.
+        bool moving = hit.m_Objects[0] == first->m_RealObject;
+        check(hit.m_Normal.k[1] == (moving ? -1.0f : 1.0f) &&
+              hit.m_Normal.k[1] * hit.m_Speed.k[1] < 0, "raw contact data");
+        check(bits((float)hit.m_Position.k[1]) == bits(moving ? -.99f : -1.0f), "contact position");
+        ++events;
+    }
+    check(events == 2, "collision count");
+    check(first->m_Contacts.Size() == 1 && first->m_Contacts.Front() == second->m_RealObject &&
+          second->m_Contacts.Size() == 1 && second->m_Contacts.Front() == first->m_RealObject, "friction lists");
 }
 
 static void Exercise(int id, bool world, bool option)
@@ -461,7 +507,7 @@ static void Exercise(int id, bool world, bool option)
         other.Set(0, -3, 0);
         Second->SetPosition(&other);
         Ball(Second, 1);
-        Step(120);
+        CheckContacts();
         Execute(b);
         Object(b, 0, Second);
         Execute(b);

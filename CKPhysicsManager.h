@@ -65,7 +65,7 @@ public:
     class IVP_Controller_Motion *m_Motion;
     CKDWORD m_LastTick;
     XArray<int> m_Collisions;
-    XList<CK_ID> m_Intruders;
+    XList<IVP_Real_Object *> m_Contacts;
 };
 
 inline CKGUID PhysicsSpringGuid()
@@ -80,60 +80,61 @@ inline CKGUID PhysicsConstraintGuid()
 {
     return CKGUID(0x7C3440F1, 0x6BCC2467);
 }
-struct PhysicsHit
-{
-    CK_ID first, second;
-    VxVector normal, speed, position;
-    float shock;
-};
-struct PhysicsContactPair
-{
-    CK_ID first, second;
-    int count;
-    PhysicsContactPair(CK_ID a = 0, CK_ID b = 0) : first(a), second(b), count(1) {}
-};
-class CKPhysicsManager;
 
-struct PhysicsCollisionListener : IVP_Listener_Collision
+class CKPhysicsManager;
+class PhysicsVehicle;
+class PhysicsRayCar;
+
+struct PhysicsCollision
 {
-    PhysicsCollisionListener(CKPhysicsManager *manager)
+    IVP_U_Float_Point m_Normal;
+    IVP_U_Float_Point m_Speed;
+    IVP_U_Point m_Position;
+    IVP_Real_Object *m_Objects[2];
+};
+
+class PhysicsCollisionListener : public IVP_Listener_Collision
+{
+public:
+    explicit PhysicsCollisionListener(CKPhysicsManager *manager)
         : IVP_Listener_Collision(IVP_LISTENER_COLLISION_CALLBACK_POST_COLLISION |
                                  IVP_LISTENER_COLLISION_CALLBACK_FRICTION),
           m_Manager(manager)
     {
     }
 
+    virtual void event_post_collision(IVP_Event_Collision *event);
+    virtual void event_friction_created(IVP_Event_Friction *event);
+    virtual void event_friction_deleted(IVP_Event_Friction *event);
+
     CKPhysicsManager *m_Manager;
-    XArray<PhysicsHit> hits;
-    XArray<PhysicsContactPair> contacts;
-    XArray<PhysicsCollisionSurface> m_ReplacedSurfaces;
-    int FindContact(CK_ID a, CK_ID b) const;
-    void event_post_collision(IVP_Event_Collision *);
-    void event_friction_created(IVP_Event_Friction *);
-    void event_friction_deleted(IVP_Event_Friction *);
+    XArray<PhysicsCollision> m_Collisions;
 };
+
+struct PhysicsSpringData
+{
+    VxVector m_Positions[2];
+    CK3dEntity *m_Entities[2];
+};
+
+struct PhysicsSpringHash
+{
+    int operator()(const IVP_Actuator_Two_Point *spring) const { return (int)((size_t)spring >> 8); }
+};
+
+typedef XNHashTable<PhysicsSpringData, IVP_Actuator_Two_Point *, PhysicsSpringHash> PhysicsSpringTable;
+
 enum PhysicsLinkType
 {
     PHYSICS_SPRING,
     PHYSICS_MOTOR,
     PHYSICS_CONSTRAINT
 };
-struct PhysicsLink
-{
-    PhysicsLinkType kind;
-    CK_ID first, second;
-    void *ptr;
-    bool stiff;
-    VxVector localA, localB;
-    CKBOOL debug;
-    void Destroy();
-};
-class PhysicsVehicle;
-
-typedef XNHashTable<PhysicsLink, int> PhysicsLinkTable;
 
 class CKPhysicsManager : public CKBaseManager
 {
+    friend class PhysicsCollisionListener;
+
 public:
     explicit CKPhysicsManager(CKContext *context);
     virtual ~CKPhysicsManager();
@@ -163,8 +164,13 @@ public:
     static void OnPhysicsAttribute(CKAttributeType, CKBOOL, CKBeObject *, void *);
     void SetPhysicsPrecision();
     void RestorePrecision();
-    void DetachObject(CK_ID id);
-    void StoreLink(CKBehavior *beh, PhysicsLink &link);
+    void DetachObject(CK3dEntity *entity);
+    void StoreLink(CKBehavior *beh, PhysicsLinkType type, IVP_Controller *controller, CK3dEntity *first,
+                   CK3dEntity *second);
+    IVP_Controller *GetController(int handle, PhysicsLinkType type);
+    void AddSpring(IVP_Actuator_Two_Point *spring, IVP_Template_Two_Point *tmpl);
+    void RegisterVehicle(PhysicsVehicle *vehicle);
+    void UnregisterVehicle(PhysicsVehicle *vehicle);
     CKBOOL DestroyLink(CKBehavior *beh, PhysicsLinkType type);
     static CKERROR RetrieveLink(CKBehavior *beh, int setting);
     void StopCars(CK_ID id);
@@ -191,11 +197,6 @@ public:
     IVP_Constraint *CreateConstraint(const IVP_Template_Constraint *tmpl)
     {
         return IVP_Controller_Factory::create_constraint(m_Environment, tmpl);
-    }
-
-    IVP_Actuator_Spring *CreateSpring(IVP_Template_Spring *tmpl)
-    {
-        return IVP_Controller_Factory::create_spring(m_Environment, tmpl);
     }
 
     IVP_Environment *GetEnvironment();
@@ -250,16 +251,19 @@ public:
     CKAttributeType m_RayMaterial;
     PhysicsObject m_FixedObject;
     XArray<CKParameter *> m_Parameters;
-    XArray<PhysicsVehicle *> m_Vehicles;
+    XArray<PhysicsRayCar *> m_RayCars;
     CKWORD m_FPUControlWord;
     CKBOOL m_CollectDebug;
     int m_Debug;
     CKMaterial *m_DefaultMaterial;
     CK_ID m_DebugMaterial;
-    PhysicsLinkTable m_Links;
+    PhysicsSpringTable m_Springs;
 };
 
 #if defined(_M_IX86)
+typedef char PhysicsCollisionSize[sizeof(PhysicsCollision) == 0x48 ? 1 : -1];
+typedef char PhysicsListenerSize[sizeof(PhysicsCollisionListener) == 0x18 ? 1 : -1];
+typedef char PhysicsSpringDataSize[sizeof(PhysicsSpringData) == 0x20 ? 1 : -1];
 typedef char PhysicsObjectSize[sizeof(PhysicsObject) == 0x34 ? 1 : -1];
 typedef char PhysicsManagerSize[sizeof(CKPhysicsManager) == 0xe0 ? 1 : -1];
 #endif

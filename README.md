@@ -78,6 +78,10 @@ The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x6
 
 [PhysicsManagerTest.cpp](tests/PhysicsManagerTest.cpp) runs against either DLL. It checks the manager callbacks, the two attributes, deferred world creation, the frame time limit and smoothing, precision restoration, body removal, parameter reset and surface chunks. The Win32 build checks the 0xE0-byte manager and the 0x34-byte Physics Object record. The manager uses the entity's attribute parameter to find its record. The fixed body supplies the world anchor.
 
+The Win32 listener occupies 0x18 bytes. It stores a single array of 0x48-byte collision records. Each record holds the original normal, relative speed, double-precision contact point and both IVP object pointers. Physics Collision Event computes the impact and output direction when it reads a record. Each body keeps its own collision indices and a list of IVP object pointers for friction contacts or phantom membership.
+
+The manager's raycast array holds the ray controllers themselves. Its last hash table contains spring endpoints for debug rendering. The two spring subclasses register their endpoints on construction and remove them on destruction. IVP releases attached controllers when their cores are deleted. The port uses the world's client data for four-byte handle lookups, active vehicle references and replaced surfaces that must outlive their remaining users. These are implementation details of the port.
+
 An empty surface table produces no chunk. A nonempty table produces identifier `0x02B90B3D`, version 1 and a count of stored surfaces. Each stored entry contains its name and the compact IVP surface buffer. Runtime entries can leave the count at zero. When loading replaces an entry, existing bodies can still refer to its old geometry until the world is destroyed. Reset discards surfaces marked for rebuilding. Clearing the scene discards all surfaces.
 
 ## Demolition Champions replay

@@ -84,9 +84,6 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
     if (!second)
         return CKBR_ACTIVATENEXTFRAME;
 
-    PhysicsLink link = {PHYSICS_CONSTRAINT, ent ? ent->GetID() : 0, other ? other->GetID() : 0, NULL, false,
-                        VxVector(0, 0, 0), VxVector(0, 0, 0)};
-
     int twoPoints = 0;
     beh->GetLocalParameterValue(0, &twoPoints);
 
@@ -100,18 +97,19 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
         VxVector position2(0, 0, 0);
         beh->GetInputParameterValue(POSITION2, &position2);
         CK3dEntity *ref2 = (CK3dEntity *)beh->GetInputParameterObject(REFERENTIAL2);
+        VxVector localA(0, 0, 0), localB(0, 0, 0);
         if (ref)
-            ref->Transform(&link.localA, &position, ent);
+            ref->Transform(&localA, &position, ent);
         else if (ent)
-            ent->InverseTransform(&link.localA, &position);
+            ent->InverseTransform(&localA, &position);
         PhysicsObject *object = man->GetPhysicsObject(ent);
         if (object)
             for (int i = 0; i < 3; ++i)
-                link.localA[i] *= object->m_WorldScale[i];
+                localA[i] *= object->m_WorldScale[i];
         if (ref2)
-            ref2->Transform(&link.localB, &position2, other);
+            ref2->Transform(&localB, &position2, other);
         else if (other)
-            other->InverseTransform(&link.localB, &position2);
+            other->InverseTransform(&localB, &position2);
     }
     else
     {
@@ -121,9 +119,8 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
         IVP_U_Point p = PhysicsPoint(world);
         t.set_ballsocket_ws(o, &p, second);
     }
-    link.ptr = man->CreateConstraint(&t);
-
-    man->StoreLink(beh, link);
+    IVP_Constraint *constraint = man->CreateConstraint(&t);
+    man->StoreLink(beh, PHYSICS_CONSTRAINT, constraint, ent, other);
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

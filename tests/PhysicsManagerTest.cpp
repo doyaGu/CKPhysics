@@ -18,6 +18,18 @@ static int SurfaceCount(CKBaseManager *manager)
     return count;
 }
 
+static void Execute(CKContext *context, CKBehavior *beh)
+{
+    CKBehaviorContext c;
+    memset(&c, 0, sizeof(c));
+    c.Behavior = beh;
+    c.Context = context;
+    c.TimeManager = context->GetTimeManager();
+    c.ParameterManager = context->GetParameterManager();
+    beh->ActivateInput(0, TRUE);
+    check(beh->GetFunction()(c) == CKBR_OK, "execute");
+}
+
 static void Physicalize(CKContext *context, CK3dEntity *entity, CKBOOL rebuild)
 {
     CKBehavior *beh = block(context, entity, CKGUID(0x210657D4, 0x52BE1084));
@@ -26,14 +38,33 @@ static void Physicalize(CKContext *context, CK3dEntity *entity, CKBOOL rebuild)
     beh->GetInputParameter(10)->GetRealSource()->SetStringValue("Box_Surface");
     CK_ID mesh = entity->GetCurrentMesh()->GetID();
     beh->GetInputParameter(11)->GetRealSource()->SetValue(&mesh);
-    CKBehaviorContext c;
-    memset(&c, 0, sizeof(c));
-    c.Behavior = beh;
-    c.Context = context;
-    c.TimeManager = context->GetTimeManager();
-    c.ParameterManager = context->GetParameterManager();
-    beh->ActivateInput(0, TRUE);
-    check(beh->GetFunction()(c) == CKBR_OK, "physicalize");
+    Execute(context, beh);
+}
+
+static void CheckSprings(CKContext *context, CKPhysicsManager *manager, CK3dEntity *entity)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        CKBehavior *beh = block(context, entity, CKGUID(0x243D2287, 0x09C21271));
+        CKBOOL retrieve = FALSE;
+        beh->SetLocalParameterValue(0, &retrieve);
+        beh->SetLocalParameterValue(1, &i);
+        beh->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        VxVector position(3, 0, 0);
+        beh->GetInputParameter(3)->GetRealSource()->SetValue(&position);
+        Execute(context, beh);
+        check(!beh->GetOutputParameterCount() && manager->m_Springs.Size() == i + 1, "spring without handle");
+    }
+
+    CKBehavior *globals = block(context, entity, CKGUID(0x38A15C52, 0x581B7B9E));
+    CKBOOL stop = TRUE;
+    globals->GetInputParameter(3)->GetRealSource()->SetValue(&stop);
+    Execute(context, globals);
+    CKBehavior *spring = block(context, entity, CKGUID(0x243D2287, 0x09C21271));
+    VxVector position(0, 3, 0);
+    spring->GetInputParameter(3)->GetRealSource()->SetValue(&position);
+    Execute(context, spring);
+    check(!manager->m_CollectDebug && manager->m_Springs.Size() == 2, "disabled spring collection");
 }
 
 static void CheckStoredSurface(CKBaseManager *manager, CKParameterOut *attribute)
@@ -93,8 +124,9 @@ int main(int argc, char **argv)
           (const char *)&physics->m_Environment - base == 0x50 &&
           (const char *)&physics->m_FixedObject - base == 0x68 &&
           (const char *)&physics->m_Parameters - base == 0x9c &&
+          (const char *)&physics->m_RayCars - base == 0xa8 &&
           (const char *)&physics->m_FPUControlWord - base == 0xb4 &&
-          (const char *)&physics->m_Links - base == 0xc8, "manager layout");
+          (const char *)&physics->m_Springs - base == 0xc8, "manager layout");
 #endif
     check(!physics->m_Environment && !physics->m_Listener, "deferred world");
     check(physics->m_PhysicsTimeFactor == .001f && physics->m_CollectDebug &&
@@ -124,6 +156,8 @@ int main(int argc, char **argv)
     check(entity->GetAttributeParameter(type) != NULL, "body");
     check((entity->GetMoveableFlags() & VX_MOVEABLE_DONTUPDATEFROMPARENT) != 0, "parent transform");
     check(physics->m_Environment && physics->m_Listener && physics->m_FixedObject.m_RealObject, "world");
+    check(physics->m_Listener->m_Manager == physics && !physics->m_Listener->m_Collisions.Size(), "listener");
+    check(!physics->m_RayCars.Size() && !physics->m_Springs.Size(), "empty debug and car lists");
     check(SurfaceCount(manager) == 0, "runtime surface");
     context->GetTimeManager()->SetLastDeltaTime(300);
     float previous = physics->m_DeltaTime;
@@ -147,13 +181,20 @@ int main(int argc, char **argv)
 
     manager->OnCKPlay();
     Physicalize(context, entity, TRUE);
+    CheckSprings(context, physics, entity);
     manager->OnCKPostReset();
+    check(physics->m_CollectDebug && !physics->m_Springs.Size(), "reset spring table");
     check(SurfaceCount(manager) == -1, "rebuild on reset");
 
     manager->OnCKPlay();
     Physicalize(context, entity, FALSE);
     CheckStoredSurface(manager, entity->GetAttributeParameter(type));
+    PhysicsCollisionSurfaceTable::Iterator it = physics->m_CollisionSurfaces.Find(XString("Box_Surface"));
+    check(it != physics->m_CollisionSurfaces.End() && (*it).m_Save && !(*it).m_Rebuild, "stored surface flags");
+    check(((size_t)(*it).m_CompactSurface & 15) == 0, "surface alignment");
+    CheckSprings(context, physics, entity);
     context->DestroyObject(entity);
+    check(physics->m_Springs.Size() == 0, "body deletion removed both springs");
     check(am->GetGlobalAttributeListPtr(type).Size() == 0, "remove body");
     manager->OnCKPostReset();
     check(SurfaceCount(manager) == 1, "persistent cache");

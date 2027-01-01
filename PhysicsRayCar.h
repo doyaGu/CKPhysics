@@ -9,6 +9,7 @@ class PhysicsRayCar : public IVP_Controller_Raycast_Car
 {
 public:
     PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System *car);
+    virtual ~PhysicsRayCar();
 
     void update_body_countertorque();
     void update_wheel_positions();

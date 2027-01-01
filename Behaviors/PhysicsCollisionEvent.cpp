@@ -9,6 +9,8 @@
 
 #include "CKPhysicsManager.h"
 #include "CKTimeManager.h"
+#include "Convert.h"
+#include "VxScalar.h"
 
 CKObjectDeclaration *FillBehaviorPhysicsCollisionEventDecl();
 CKERROR CreatePhysicsCollisionEventProto(CKBehaviorPrototype **pproto);
@@ -91,13 +93,21 @@ static bool MatchPhysicsObject(CKObject *filter, int type, CK3dEntity *object)
     return true;
 }
 
-static void OutputCollision(CKBehavior *beh, CollisionEventData *data, const PhysicsHit &hit,
-                            CK3dEntity *first, CK3dEntity *second, CKBOOL reverse)
+static CKBOOL OutputCollision(CKBehavior *beh, CollisionEventData *data, const PhysicsCollision &collision,
+                              CK3dEntity *first, CK3dEntity *second, CKBOOL reverse, float minShock)
 {
+    VxVector normal = PhysicsVector(collision.m_Normal);
+    VxVector speed = PhysicsVector(collision.m_Speed);
+    const VxScalarContext math;
+    VxScalar dot = math.Load(normal.x) * speed.x + math.Load(normal.y) * speed.y + math.Load(normal.z) * speed.z;
+    if (dot < 0.0f)
+        speed = -speed;
+    float shock = dot.Absolute().ToFloat();
+    if (dot.Absolute() < minShock)
+        return FALSE;
+
     beh->SetOutputParameterObject(data->First, first);
     beh->SetOutputParameterObject(data->Second, second);
-    VxVector normal = hit.normal;
-    VxVector speed = hit.speed;
     if (reverse != data->Reversed)
     {
         normal = -normal;
@@ -105,9 +115,11 @@ static void OutputCollision(CKBehavior *beh, CollisionEventData *data, const Phy
     }
     beh->SetOutputParameterValue(2, &normal);
     beh->SetOutputParameterValue(3, &speed);
-    beh->SetOutputParameterValue(4, &hit.position);
-    beh->SetOutputParameterValue(5, &hit.shock);
+    VxVector position = PhysicsVector(collision.m_Position);
+    beh->SetOutputParameterValue(4, &position);
+    beh->SetOutputParameterValue(5, &shock);
     beh->ActivateOutput(1, TRUE);
+    return TRUE;
 }
 
 int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
@@ -163,18 +175,18 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
         return CKBR_OK;
     }
 
-    int count = object ? object->m_Collisions.Size() : man->m_Listener->hits.Size();
+    int count = object ? object->m_Collisions.Size() : man->m_Listener->m_Collisions.Size();
     while (data->Index < count)
     {
         int index = object ? object->m_Collisions[data->Index] : data->Index;
         ++data->Index;
-        if (index >= man->m_Listener->hits.Size())
+        if (index >= man->m_Listener->m_Collisions.Size())
             continue;
-        const PhysicsHit &hit = man->m_Listener->hits[index];
-        if (hit.shock < minShock)
+        const PhysicsCollision &collision = man->m_Listener->m_Collisions[index];
+        if (!collision.m_Objects[0] || !collision.m_Objects[1])
             continue;
-        CK3dEntity *x = (CK3dEntity *)context->GetObject(hit.first);
-        CK3dEntity *y = (CK3dEntity *)context->GetObject(hit.second);
+        CK3dEntity *x = (CK3dEntity *)collision.m_Objects[0]->client_data;
+        CK3dEntity *y = (CK3dEntity *)collision.m_Objects[1]->client_data;
         if (!x || !y)
             continue;
 
@@ -189,8 +201,8 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
         if (first == 2 && second == 3 && !insideGroup && MatchPhysicsObject(a, first, y))
             continue;
 
-        OutputCollision(beh, data, hit, x, y, reverse);
-        return CKBR_OK;
+        if (OutputCollision(beh, data, collision, x, y, reverse, minShock))
+            return CKBR_OK;
     }
     beh->ActivateOutput(0, TRUE);
     return CKBR_OK;

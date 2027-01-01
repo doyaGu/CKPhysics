@@ -399,8 +399,13 @@ int main(int argc, char **argv)
     }
     fprintf(stderr, "frame %d cars %d motion %d\n", Frame, count, targets);
     Check(fields == EOF && feof(Inputs) && Frame == 12234 && count == 36696 && targets == 19694, "incomplete");
+    CKPhysicsManager *physics = (CKPhysicsManager *)manager;
+    Check(physics->m_RayCars.Size() == 3, "ray car count");
     for (int car = 0; car < 3; car++)
     {
+        PhysicsVehicle *vehicle = NULL;
+        Car[car]->GetLocalParameterValue(0, &vehicle);
+        Check(vehicle && physics->m_RayCars[car] == vehicle->m_CarSystem, "ray car registration");
         Check(PeakSpeed[car] > (car ? 25 : 20), "race acceleration");
         for (int wheel = 0; wheel < 4; wheel++)
             Check(Contact[car][wheel] > 6000, "wheel contact");
@@ -409,6 +414,7 @@ int main(int argc, char **argv)
     fclose(Inputs);
     fclose(Scene);
     manager->OnCKPostReset();
+    Check(!physics->m_RayCars.Size() && !physics->m_RayCars.Allocated(), "ray car storage released");
     CKCloseContext(Context);
     CKShutdown();
     return 0;

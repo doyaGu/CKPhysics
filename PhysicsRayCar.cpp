@@ -26,6 +26,12 @@ PhysicsRayCar::PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System 
         wheel.friction_of_wheel = car->friction_of_wheel[i];
         wheel.torque = 0.0f;
     }
+    m_PhysicsManager->m_RayCars.PushBack(this);
+}
+
+PhysicsRayCar::~PhysicsRayCar()
+{
+    m_PhysicsManager->m_RayCars.Remove(this);
 }
 
 void PhysicsRayCar::do_raycasts(IVP_Event_Sim *event, int count, IVP_Ray_Solver_Template *rays, IVP_Ray_Hit *hits,
