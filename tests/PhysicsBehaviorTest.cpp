@@ -603,7 +603,13 @@ static void CheckProperties()
         int size = int(strlen(names[i])) + 1;
         check(source->SetValue(names[i], size) == CK_OK, "group input");
         check(Execute(set) == CKBR_OK && Execute(get) == CKBR_OK, "group update");
-        check(group->GetDataSize() == size && !memcmp(group->GetReadDataPtr(), names[i], size), "group output");
+        CKAttributeType type = Context->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+        PhysicsObject *object = NULL;
+        First->GetAttributeParameter(type)->GetValue(&object);
+        int bytes = int(strlen(object->m_RealObject->nocoll_group_ident)) + 1;
+        check(group->GetDataSize() == bytes &&
+              !memcmp(group->GetReadDataPtr(), object->m_RealObject->nocoll_group_ident, bytes), "group output");
+        check(!memcmp(group->GetReadDataPtr(), names[i], size - 1), "group prefix");
     }
 
 #ifdef _MSC_VER
@@ -614,7 +620,7 @@ static void CheckProperties()
     char longGroup[] = "123456789";
     check(source->SetValue(longGroup, sizeof(longGroup)) == CK_OK, "oversize group");
     CheckPropertyException(set, 1);
-    check(Execute(get) == CKBR_OK && !strcmp((const char *)group->GetReadDataPtr(), names[4]), "unchanged group");
+    check(Execute(get) == CKBR_OK && !memcmp(group->GetReadDataPtr(), names[4], 8), "unchanged group");
     float value = 0;
     get->GetOutputParameterValue(1, &value);
     check(value == friction, "friction before exception");

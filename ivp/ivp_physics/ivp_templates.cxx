@@ -3,9 +3,6 @@
 #include <ivp_physics.hxx>
 #include <string.h>
 #include <ivp_templates.hxx>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 IVP_Template_Object::IVP_Template_Object()
     : name(NULL)
@@ -58,12 +55,7 @@ void IVP_Template_Real_Object::set_nocoll_group_ident(const char *id)
     }
     if (strlen(id) > IVP_NO_COLL_GROUP_STRING_LEN)
     {
-#ifdef _WIN32
-        const ULONG_PTR args[] = {1, 0};
-        RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 2, args);
-#else
-        CORE;
-#endif
+        *(volatile int *)0 = 0;
     }
     strncpy(nocoll_group_ident, id, IVP_NO_COLL_GROUP_STRING_LEN);
 }

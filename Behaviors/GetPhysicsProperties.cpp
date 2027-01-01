@@ -9,9 +9,6 @@
 
 #include "CKPhysicsManager.h"
 #include "Convert.h"
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 CKObjectDeclaration *FillBehaviorGetPhysicsPropertiesDecl();
 CKERROR CreateGetPhysicsPropertiesProto(CKBehaviorPrototype **pproto);
@@ -80,25 +77,9 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     beh->SetOutputParameterValue(2, &elasticity);
     float mass = float(core->get_mass());
     beh->SetOutputParameterValue(3, &mass);
-    const char *group = obj->nocoll_group_ident;
-    char name[IVP_NO_COLL_GROUP_STRING_LEN + 1];
-    if (!memchr(group, 0, IVP_NO_COLL_GROUP_STRING_LEN))
-    {
-        memcpy(name, group, IVP_NO_COLL_GROUP_STRING_LEN);
-        name[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
-        group = name;
-    }
-    beh->SetOutputParameterValue(4, group, int(strlen(group)) + 1);
+    beh->SetOutputParameterValue(4, obj->nocoll_group_ident, int(strlen(obj->nocoll_group_ident)) + 1);
 
     IVP_U_Float_Point massCenter;
-    if (!object->m_SurfaceManager)
-    {
-#ifdef _WIN32
-        const ULONG_PTR args[] = {0, 0};
-        RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 2, args);
-#endif
-        return CKBR_OWNERERROR;
-    }
     object->m_SurfaceManager->get_mass_center(&massCenter);
     VxVector center = PhysicsVector(massCenter);
     for (int i = 0; i < 3; ++i)
