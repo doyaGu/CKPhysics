@@ -22,6 +22,7 @@ public:
     void SetSurface(CK3dEntity *entity)
     {
         delete[] m_Surface;
+        m_Surface = NULL;
         CKMesh *mesh = entity->GetCurrentMesh();
         if (mesh)
         {
@@ -33,6 +34,7 @@ public:
     void SetGroup(CK3dEntity *entity)
     {
         delete[] m_Group;
+        m_Group = NULL;
         const char *name = entity->GetName();
         size_t length = strlen(name);
         m_Group = new char[length + 1];
@@ -224,6 +226,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                 CKMesh *mesh = e->GetCurrentMesh();
                 if (!mesh)
                 {
+                    delete material;
                     man->RestorePrecision();
                     return CKBR_OWNERERROR;
                 }
@@ -233,6 +236,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                                                             damping, rotation, inertia, FALSE);
                 if (!body)
                 {
+                    delete material;
                     man->RestorePrecision();
                     return CKBR_OWNERERROR;
                 }
@@ -271,6 +275,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                         VxVector(f, f, f), FALSE);
                     if (!wheels[wheel])
                     {
+                        delete material;
                         man->RestorePrecision();
                         return CKBR_OWNERERROR;
                     }

@@ -140,7 +140,7 @@ static void CheckCarSettings(CKContext *ctx, int version)
     car->CallCallbackFunction(CKM_BEHAVIORDETACH);
     PhysicsVehicle *local = NULL;
     car->GetLocalParameterValue(0, &local);
-    check(local == state, "detach leaves local value");
+    check(!local, "detach clears local value");
     car->CallCallbackFunction(CKM_BEHAVIORATTACH);
 }
 
@@ -319,10 +319,16 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                     run(ctx, remove);
                 }
 
-                check(state->m_Chassis == body && state->m_Wheels[0] == wheel && state->m_CarSystem == system,
-                      "part removal keeps behavior locals");
+                if (attribute)
+                    check(state->m_Chassis == body && state->m_Wheels[0] == wheel && state->m_CarSystem == system,
+                          "attribute removal keeps live car");
+                else if (stop == WorldReset)
+                    check(!state->m_Chassis && !state->m_Wheels[0] && !state->m_CarSystem, "world reset clears car");
+                else
+                    check(!state->m_CarSystem && state->m_Chassis == (removeBody ? NULL : body) &&
+                          state->m_Wheels[0] == (removeBody ? wheel : NULL), "removed parts release car");
                 check(am->GetGlobalAttributeListPtr(type).Size() == (stop == WorldReset ? 0 : 4), "remaining parts");
-                bool ray = varied && system != NULL;
+                bool ray = varied && state->m_CarSystem != NULL;
                 check(physics->m_RayCars.Size() == (ray ? 1 : 0), "ray controller lifetime");
                 if (ray)
                     check((void *)physics->m_RayCars[0] == system, "same ray controller");

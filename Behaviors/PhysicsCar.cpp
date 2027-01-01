@@ -100,6 +100,8 @@ CKERROR PhysicsCarCallBack(const CKBehaviorContext &behcontext)
     case CKM_BEHAVIORDETACH:
         beh->GetLocalParameterValue(0, &car);
         delete car;
+        car = NULL;
+        beh->SetLocalParameterValue(0, &car, sizeof(car));
         return CK_OK;
     case CKM_BEHAVIORRESET:
         beh->GetLocalParameterValue(0, &car);

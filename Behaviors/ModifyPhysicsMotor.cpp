@@ -62,7 +62,7 @@ int ModifyPhysicsMotor(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     IVP_Actuator_Rot_Mot *motor = NULL;
     beh->GetInputParameterValue(MOTOR_HANDLE, &motor);
-    if (!motor)
+    if (!motor || !CKPhysicsManager::GetManager(behcontext.Context)->IsControllerInWorld(motor))
         return CKBR_OWNERERROR;
 
     float maxRotationSpeed = 40.0f;

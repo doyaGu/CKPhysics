@@ -5,6 +5,21 @@
 #include "VxWindowFunctions.h"
 
 static const CKDWORD PhysicsIdentifier = 0x02B90B3D;
+#if defined(_MSC_VER) && defined(_M_IX86)
+typedef void (__fastcall *DeleteSurfaceFunction)(CKPhysicsManager *, void *, const char *);
+#else
+typedef void (*DeleteSurfaceFunction)(CKPhysicsManager *, const char *);
+#endif
+static DeleteSurfaceFunction DeleteSurface;
+
+static void RemoveStoredSurface(CKPhysicsManager *manager)
+{
+#if defined(_MSC_VER) && defined(_M_IX86)
+    DeleteSurface(manager, NULL, "Box_Surface");
+#else
+    DeleteSurface(manager, "Box_Surface");
+#endif
+}
 
 static int SurfaceCount(CKBaseManager *manager)
 {
@@ -166,6 +181,41 @@ static void CheckRendering(CKContext *context, CKPhysicsManager *manager, HWND w
 }
 #endif
 
+static void CheckResourceOwnership(CKContext *context, CKPhysicsManager *manager)
+{
+    CKAttributeManager *am = context->GetAttributeManager();
+    CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
+    char name[] = "Repeated body";
+    CK3dEntity *entity = box(context, name, 1, 2, 3);
+    manager->OnCKPlay();
+    Physicalize(context, entity, FALSE);
+    Physicalize(context, entity, FALSE);
+    check(manager->m_RetiredObjects.Size() == 1, "replacement retains old live body");
+    entity->RemoveAttribute(type);
+    check(manager->m_RetiredObjects.Size() == 2, "attribute removal retains materials");
+    manager->PreProcess();
+    context->DestroyObject(entity);
+    check(!manager->m_RetiredObjects.Size(), "deleted entity releases retired bodies");
+    RemoveStoredSurface(manager);
+    check(!manager->m_RetiredSurfaces.Size(), "unused surface released");
+
+    char firstName[] = "Surface user 1", secondName[] = "Surface user 2";
+    CK3dEntity *first = box(context, firstName, 1, 2, 3);
+    CK3dEntity *second = box(context, secondName, 1, 2, 3);
+    Physicalize(context, first, FALSE);
+    Physicalize(context, second, FALSE);
+    RemoveStoredSurface(manager);
+    check(manager->m_CollisionSurfaces.Find(XString("Box_Surface")) == manager->m_CollisionSurfaces.End() && manager->m_RetiredSurfaces.Size() == 1,
+          "live surface detached from cache");
+    manager->PreProcess();
+    context->DestroyObject(first);
+    check(manager->m_RetiredSurfaces.Size() == 1, "shared surface kept for second user");
+    context->DestroyObject(second);
+    check(!manager->m_RetiredSurfaces.Size(), "last user releases surface");
+    manager->OnCKPostReset();
+    check(!manager->m_RetiredObjects.Size() && !manager->m_RetiredSurfaces.Size(), "retired resources reset");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3
@@ -282,11 +332,13 @@ int main(int argc, char **argv)
     check(it != physics->m_CollisionSurfaces.End() && (*it).m_Save && !(*it).m_Rebuild, "stored surface flags");
     check(((size_t)(*it).m_CompactSurface & 15) == 0, "surface alignment");
     check((*it).m_SurfaceManager != second->m_SurfaceManager, "replacement surface");
+    check(physics->m_RetiredSurfaces.Size() == 1, "old surface retained for live bodies");
     IVP_SurfaceManager *stored = (*it).m_SurfaceManager;
     CheckStoredSurface(manager, entity->GetAttributeParameter(type));
     it = physics->m_CollisionSurfaces.Find(XString("Box_Surface"));
     check(it != physics->m_CollisionSurfaces.End() && (*it).m_SurfaceManager != stored, "replace unused surface");
     check(physics->m_CollisionSurfaces.Size() == 1, "one entry per surface name");
+    check(physics->m_RetiredSurfaces.Size() == 1, "unused replacement freed immediately");
     IVP_SurfaceManager_Polygon *old = (IVP_SurfaceManager_Polygon *)second->m_SurfaceManager;
     const IVP_Compact_Surface *surface = old->get_compact_surface();
     int size = surface->get_size();
@@ -298,11 +350,18 @@ int main(int argc, char **argv)
           surface->get_size() == size, "surviving polygon");
     context->DestroyObject(other);
     check(am->GetGlobalAttributeListPtr(type).Size() == 0, "remove body");
+    check(!physics->m_RetiredSurfaces.Size(), "last body releases replaced surface");
     manager->OnCKPostReset();
     check(SurfaceCount(manager) == 1, "persistent cache");
     manager->PostClearAll();
     check(SurfaceCount(manager) == -1, "clear cache");
 
+    VxSharedLibrary library;
+    check(library.Load(argv[2]) != NULL, "load surface exports");
+    DeleteSurface = (DeleteSurfaceFunction)library.GetFunctionPtr((CKSTRING)"DeleteStoredSurface");
+    check(DeleteSurface != NULL, "delete surface export");
+    CheckResourceOwnership(context, physics);
+    library.ReleaseLibrary();
     CKCloseContext(context);
     CKShutdown();
     return 0;

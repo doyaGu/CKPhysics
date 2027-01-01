@@ -64,7 +64,7 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
     CKBehavior *beh = behcontext.Behavior;
     IVP_Controller *controller = NULL;
     beh->GetInputParameterValue(SPRING_HANDLE, &controller);
-    if (!controller)
+    if (!controller || !CKPhysicsManager::GetManager(behcontext.Context)->IsControllerInWorld(controller))
         return CKBR_OWNERERROR;
 
     float length = 1.0f;

@@ -106,7 +106,7 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
     while (*index >= 0 && *index < set->len())
     {
         IVP_Real_Object *other = (IVP_Real_Object *)set->element_at((*index)--);
-        if (!other)
+        if (!man->IsBodyInWorld(other))
             continue;
         if (!inside.Remove(other))
         {
@@ -115,10 +115,13 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
             return CKBR_OK;
         }
     }
-    if (inside.Size())
+    while (inside.Size())
     {
-        beh->SetOutputParameterObject(0, (CK3dEntity *)inside.Front()->client_data);
+        IVP_Real_Object *other = inside.Front();
         inside.PopFront();
+        if (!man->IsBodyInWorld(other))
+            continue;
+        beh->SetOutputParameterObject(0, (CK3dEntity *)other->client_data);
         beh->ActivateOutput(2, TRUE);
         return CKBR_OK;
     }

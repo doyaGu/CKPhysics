@@ -4,6 +4,7 @@
 #define PHYSICS_CKPHYSICSMANAGER_H
 
 #include "CKAll.h"
+#include <stddef.h>
 #include "CKAttributeManager.h"
 #include "CKContext.h"
 #include "XNHashTable.h"
@@ -156,6 +157,12 @@ public:
     void SetPhysicsPrecision();
     void RestorePrecision();
     IVP_Controller *ReleaseController(CKBehavior *beh);
+    CKBOOL IsBodyInWorld(IVP_Real_Object *body) const;
+    CKBOOL IsControllerInWorld(IVP_Controller *controller) const;
+    void ReleaseCarsUsing(IVP_Real_Object *body);
+    CKBOOL IsSurfaceInUse(IVP_SurfaceManager *surface) const;
+    void RetireSurface(const PhysicsCollisionSurface &surface);
+    void CollectRetiredResources();
     void AddSpring(IVP_Actuator_Two_Point *spring, IVP_Template_Two_Point *tmpl);
     static CKERROR RetrieveLink(CKBehavior *beh, int setting);
     PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE);
@@ -240,6 +247,8 @@ public:
     CKMaterial *m_DefaultMaterial;
     CK_ID m_DebugMaterial;
     PhysicsSpringTable m_Springs;
+    XArray<PhysicsCollisionSurface> m_RetiredSurfaces;
+    XArray<PhysicsObject *> m_RetiredObjects;
 };
 
 #if defined(_M_IX86)
@@ -247,7 +256,7 @@ typedef char PhysicsCollisionSize[sizeof(PhysicsCollision) == 0x48 ? 1 : -1];
 typedef char PhysicsListenerSize[sizeof(PhysicsCollisionListener) == 0x18 ? 1 : -1];
 typedef char PhysicsSpringDataSize[sizeof(PhysicsSpringData) == 0x20 ? 1 : -1];
 typedef char PhysicsObjectSize[sizeof(PhysicsObject) == 0x34 ? 1 : -1];
-typedef char PhysicsManagerSize[sizeof(CKPhysicsManager) == 0xe0 ? 1 : -1];
+typedef char PhysicsManagerPrefixSize[offsetof(CKPhysicsManager, m_RetiredSurfaces) == 0xe0 ? 1 : -1];
 #endif
 
 #endif

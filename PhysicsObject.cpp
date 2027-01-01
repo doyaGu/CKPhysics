@@ -77,7 +77,10 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                     if (convexes[i])
                     {
                         if (!AddConvexSurface(&builder, convexes[i], &po->m_WorldScale))
+                        {
+                            delete po;
                             return NULL;
+                        }
                         ++ledgeCount;
                     }
                 }
@@ -93,7 +96,10 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                     if (concaves[i])
                     {
                         if (!AddConcaveSurface(&builder, concaves[i], &po->m_WorldScale))
+                        {
+                            delete po;
                             return NULL;
+                        }
                         ++ledgeCount;
                     }
                 }
@@ -104,6 +110,11 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 IVP_Template_Surbuild_LedgeSoup options;
                 options.build_root_convex_hull = hull ? IVP_TRUE : IVP_FALSE;
                 IVP_Compact_Surface *compactSurface = builder.compile(&options);
+                if (!compactSurface)
+                {
+                    delete po;
+                    return NULL;
+                }
                 po->m_SurfaceManager = new IVP_SurfaceManager_Polygon(compactSurface);
                 AddCollisionSurface(collisionSurface, po->m_SurfaceManager, compactSurface, FALSE, rebuildSurface);
             }
@@ -114,7 +125,10 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
         }
 
         if (!po->m_SurfaceManager)
+        {
+            delete po;
             return NULL;
+        }
 
         obj =
             CreatePhysicsPolygon(target->GetName(), mass, material, linearSpeedDampening, rotSpeedDampening, rotInertia,
@@ -122,6 +136,14 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                                  shiftMassCenter);
     }
 
+    if (!obj)
+    {
+        delete po;
+        return NULL;
+    }
+    PhysicsObject *previous = GetPhysicsObject(target);
+    if (previous)
+        m_RetiredObjects.PushBack(previous);
     po->m_RealObject = obj;
     target->SetAttribute(m_ObjectType);
     obj->client_data = target;
@@ -295,7 +317,10 @@ CKBOOL CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder
 
     IVP_Compact_Ledge *ledge = IVP_SurfaceBuilder_Pointsoup::convert_pointsoup_to_compact_ledge(&points);
     if (!ledge)
+    {
+        delete[] pts;
         return FALSE;
+    }
     builder->insert_ledge(ledge);
     RestorePrecision();
     delete[] pts;
