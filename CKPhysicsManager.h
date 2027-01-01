@@ -163,17 +163,17 @@ public:
     PhysicsObject *CreatePhysicsObjectOnParameters(
         CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall, int concaveCount, CKMesh **concaves,
         float ballRadius, CKSTRING collisionSurface, VxVector *shiftMassCenter, CKBOOL fixed, IVP_Material *material,
-        float mass, CKSTRING collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
+        float mass, char *collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
         const VxVector &rotSpeedDampening, const VxVector &rotInertia, CKBOOL rebuildSurface);
 
     IVP_Ball *CreatePhysicsBall(CKSTRING name, float mass, float ballRadius, IVP_Material *material,
                                 float linearSpeedDampening, const VxVector &rotSpeedDampening,
                                 const VxVector &rotInertia, CK3dEntity *entity, CKBOOL startFrozen, CKBOOL fixed,
-                                CKSTRING collisionGroup, CKBOOL enableCollision, VxVector *shiftMassCenter);
+                                char *collisionGroup, CKBOOL enableCollision, VxVector *shiftMassCenter);
 
     IVP_Polygon *CreatePhysicsPolygon(CKSTRING name, float mass, IVP_Material *material, float linearSpeedDampening,
                                       const VxVector &rotSpeedDampening, const VxVector &rotInertia, CK3dEntity *target,
-                                      CKBOOL startFrozen, CKBOOL fixed, CKSTRING collisionGroup, CKBOOL enableCollision,
+                                      CKBOOL startFrozen, CKBOOL fixed, char *collisionGroup, CKBOOL enableCollision,
                                       IVP_SurfaceManager *surman, VxVector *shiftMassCenter);
 
     IVP_Constraint *CreateConstraint(const IVP_Template_Constraint *tmpl)
@@ -204,7 +204,7 @@ public:
     static void FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_Point *position, IVP_U_Quat *quaternion,
                                  CKSTRING name, float mass, IVP_Material *material, float linearSpeedDampening,
                                  const VxVector &rotSpeedDampening, const VxVector &rotInertia, CK3dEntity *target,
-                                 CKBOOL fixed, CKSTRING collisionGroup, IVP_U_Matrix *massCenterMatrix,
+                                 CKBOOL fixed, char *collisionGroup, IVP_U_Matrix *massCenterMatrix,
                                  VxVector *shiftMassCenter);
 
     CKBOOL AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *convex, VxVector *scale);

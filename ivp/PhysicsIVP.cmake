@@ -6,6 +6,8 @@ set(_physics_units
         ivp_intern/ivp_friction_gaps.cxx
         ivp_intern/ivp_mindist_friction.cxx
         ivp_physics/ivp_core.cxx
+        ivp_physics/ivp_object.cxx
+        ivp_physics/ivp_templates.cxx
         ivp_physics/ivp_solver_core_reaction.cxx
         ivp_controller/ivp_actuator.cxx
         ivp_controller/ivp_actuator_spring.cxx

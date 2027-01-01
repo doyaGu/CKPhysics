@@ -75,13 +75,7 @@ int ModifyPhysicsProperties(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
-    if (!ent)
-        return CKBR_OWNERERROR;
-
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     PhysicsObject *object = man->GetPhysicsObject(ent, TRUE);
     if (!object)
         return CKBR_OWNERERROR;
@@ -118,10 +112,7 @@ int ModifyPhysicsProperties(const CKBehaviorContext &behcontext)
     if (changeMask & 16)
     {
         char *group = (char *)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
-        if (!group || strlen(group) < IVP_NO_COLL_GROUP_STRING_LEN)
-            obj->change_nocoll_group_ident(group);
-        else if (strlen(group) == IVP_NO_COLL_GROUP_STRING_LEN)
-            memcpy(obj->nocoll_group_ident, group, IVP_NO_COLL_GROUP_STRING_LEN);
+        obj->change_nocoll_group_ident(group);
     }
     if (changeMask & 32)
     {

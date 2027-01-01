@@ -77,9 +77,8 @@ int GetPhysicsProperties(const CKBehaviorContext &behcontext)
     beh->SetOutputParameterValue(2, &elasticity);
     float mass = float(core->get_mass());
     beh->SetOutputParameterValue(3, &mass);
-    char group[IVP_NO_COLL_GROUP_STRING_LEN + 1];
-    memcpy(group, obj->nocoll_group_ident, IVP_NO_COLL_GROUP_STRING_LEN);
-    group[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
+    char group[IVP_NO_COLL_GROUP_STRING_LEN + 1] = {0};
+    strncpy(group, obj->nocoll_group_ident, IVP_NO_COLL_GROUP_STRING_LEN);
     beh->SetOutputParameterValue(4, group, int(strlen(group)) + 1);
     IVP_U_Float_Point massCenter;
     obj->get_surface_manager()->get_mass_center(&massCenter);

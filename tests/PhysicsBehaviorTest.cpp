@@ -365,7 +365,23 @@ static void Exercise(int id, bool world, bool option)
         Parameter(shape, 0, &fixed);
         shape->GetInputParameter(10)->GetRealSource()->SetStringValue("First_Surface");
         Object(shape, 11, First->GetCurrentMesh());
+        char longGroup[] = "12345678XYZ";
+        char shortGroup[] = "1234567";
+        CKParameter *group = shape->GetInputParameter(4)->GetRealSource();
+        if (id == TestModifyPhysicsProperties)
+            check(group->SetValue(longGroup, sizeof(longGroup)) == CK_OK, "long group");
+        else if (id == TestGetPhysicsProperties)
+            check(group->SetValue(shortGroup, sizeof(shortGroup)) == CK_OK, "short group");
         check(Execute(shape) == CKBR_OK, "convex mesh");
+        if (id == TestModifyPhysicsProperties)
+        {
+            check(group->GetDataSize() == sizeof(longGroup) &&
+                  !memcmp(group->GetReadDataPtr(), "12345678\0YZ", sizeof(longGroup)), "truncate source in place");
+            CKAttributeType type = Context->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+            PhysicsObject *object = NULL;
+            First->GetAttributeParameter(type)->GetValue(&object);
+            check(object && !memcmp(object->m_RealObject->nocoll_group_ident, "12345678", 8), "initial group");
+        }
     }
     else
         Ball(First, id == TestConvertToPhantom || id == TestConvertToForceField);
@@ -407,6 +423,11 @@ static void Exercise(int id, bool world, bool option)
             check(group->GetDataSize() >= IVP_NO_COLL_GROUP_STRING_LEN &&
                   !memcmp(group->GetReadDataPtr(), "ABCDEFGH", IVP_NO_COLL_GROUP_STRING_LEN),
                   "eight byte collision group");
+        }
+        else
+        {
+            CKParameterOut *group = b->GetOutputParameter(4);
+            check(group->GetDataSize() == 8 && !memcmp(group->GetReadDataPtr(), "1234567", 8), "short group output");
         }
         float f[3] = {};
         for (int i = 0; i < 3; i++)

@@ -241,17 +241,23 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             }
             m_Chassis = body->m_RealObject;
             PhysicsObject *wheels[4] = {NULL, NULL, NULL, NULL};
-            const char *labels[] = {"FL", "FR", "BL", "BR"};
-            for (int i = 0; i < e->GetChildrenCount(); ++i)
+            int count = e->GetChildrenCount();
+            for (int i = 0; i < count; ++i)
             {
                 CK3dEntity *child = e->GetChild(i);
-                if (!child || !child->GetName())
+                const char *name = child->GetName();
+                int wheel;
+                if (strstr(name, "FL"))
+                    wheel = 0;
+                else if (strstr(name, "FR"))
+                    wheel = 1;
+                else if (strstr(name, "BL"))
+                    wheel = 2;
+                else if (strstr(name, "BR"))
+                    wheel = 3;
+                else
                     continue;
-                int wheel = 0;
-                while (wheel < 4 && !strstr(child->GetName(), labels[wheel]))
-                    ++wheel;
-                if (wheel == 4)
-                    continue;
+
                 m_Wheels[wheel] = child;
                 wheels[wheel] = man->GetPhysicsObject(child);
                 if (!wheels[wheel])
@@ -278,22 +284,9 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
 
             IVP_Template_Car_System t(4, 2);
             t.car_body = m_Chassis;
-            t.body_counter_torque_factor = counterTorque;
             t.fast_turn_factor = 1.0f;
-            const VxScalarContext math;
-            const IVP_U_Point *g = man->GetEnvironment()->get_gravity();
-            VxScalar magnitude =
-                (math.Load(g->k[0]) * g->k[0] + math.Load(g->k[1]) * g->k[1] + math.Load(g->k[2]) * g->k[2])
-                    .SquareRoot();
-            t.extra_gravity_force_value = (magnitude * m_Mass * extraGravity).ToFloat();
-            t.body_down_force_vertical_offset = downForceOffset;
             for (int i = 0; i < 4; ++i)
             {
-                if (!wheels[i])
-                {
-                    man->RestorePrecision();
-                    return CKBR_OWNERERROR;
-                }
                 IVP_Real_Object *wheel = t.car_wheel[i] = wheels[i]->m_RealObject;
                 t.friction_of_wheel[i] = (float)wheel->l_default_material->get_friction_factor();
                 t.wheel_radius[i] = wheel->get_geom_radius();
@@ -306,12 +299,22 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                 t.spring_dampening[i] = springDamping[row];
                 t.spring_dampening_compression[i] = compression[row];
                 t.max_body_force[i] = maxForce[row];
-                t.stabilizer_constant[row] = stabilizer[row];
-                if (i < 2)
-                    t.wheel_max_rotation_speed[i] =
-                        (math.Load(m_MaxSpeed) * .4458333333333333 / t.wheel_radius[i]).ToFloat();
             }
+            const VxScalarContext math;
+            for (int i = 0; i < 2; ++i)
+            {
+                t.wheel_max_rotation_speed[i] =
+                    (math.Load(m_MaxSpeed) * .4458333333333333 / t.wheel_radius[i]).ToFloat();
+                t.stabilizer_constant[i] = stabilizer[i];
+            }
+            t.body_counter_torque_factor = counterTorque;
+            t.body_down_force_vertical_offset = downForceOffset;
             m_PhysicsManager = man;
+            const IVP_U_Point *g = man->GetEnvironment()->get_gravity();
+            VxScalar magnitude =
+                (math.Load(g->k[0]) * g->k[0] + math.Load(g->k[1]) * g->k[1] + math.Load(g->k[2]) * g->k[2])
+                    .SquareRoot();
+            t.extra_gravity_force_value = (magnitude * m_Mass * extraGravity).ToFloat();
             if (m_Raycast)
                 m_CarSystem = new PhysicsRayCar(man, &t);
             else

@@ -40,7 +40,7 @@ PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity, CKBOOL war
 PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
     CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall, int concaveCount, CKMesh **concaves,
     float ballRadius, CKSTRING collisionSurface, VxVector *shiftMassCenter, CKBOOL fixed, IVP_Material *material,
-    float mass, CKSTRING collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
+    float mass, char *collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
     const VxVector &rotSpeedDampening, const VxVector &rotInertia, CKBOOL rebuildSurface)
 {
     PhysicsObject *po = new PhysicsObject;
@@ -138,10 +138,6 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                                  shiftMassCenter);
     }
 
-    // IVP reserves the last byte for a terminator. Retail compares all eight bytes.
-    if (collisionGroup && strlen(collisionGroup) >= IVP_NO_COLL_GROUP_STRING_LEN)
-        memcpy(obj->nocoll_group_ident, collisionGroup, IVP_NO_COLL_GROUP_STRING_LEN);
-
     po->m_RealObject = obj;
     target->SetAttribute(m_ObjectType);
     obj->client_data = target;
@@ -153,7 +149,7 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
 IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float ballRadius, IVP_Material *material,
                                               float linearSpeedDampening, const VxVector &rotSpeedDampening,
                                               const VxVector &rotInertia, CK3dEntity *target, CKBOOL startFrozen,
-                                              CKBOOL fixed, CKSTRING collisionGroup, CKBOOL enableCollision,
+                                              CKBOOL fixed, char *collisionGroup, CKBOOL enableCollision,
                                               VxVector *shiftMassCenter)
 {
     SetPhysicsPrecision();
@@ -193,7 +189,7 @@ IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float b
 IVP_Polygon *CKPhysicsManager::CreatePhysicsPolygon(CKSTRING name, float mass, IVP_Material *material,
                                                     float linearSpeedDampening, const VxVector &rotSpeedDampening,
                                                     const VxVector &rotInertia, CK3dEntity *target, CKBOOL startFrozen,
-                                                    CKBOOL fixed, CKSTRING collisionGroup, CKBOOL enableCollision,
+                                                    CKBOOL fixed, char *collisionGroup, CKBOOL enableCollision,
                                                     IVP_SurfaceManager *surman, VxVector *shiftMassCenter)
 {
     SetPhysicsPrecision();
@@ -230,7 +226,7 @@ IVP_Polygon *CKPhysicsManager::CreatePhysicsPolygon(CKSTRING name, float mass, I
 void CKPhysicsManager::FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_Point *position, IVP_U_Quat *quaternion,
                                         CKSTRING name, float mass, IVP_Material *material, float linearSpeedDampening,
                                         const VxVector &rotSpeedDampening, const VxVector &rotInertia,
-                                        CK3dEntity *target, CKBOOL fixed, CKSTRING collisionGroup,
+                                        CK3dEntity *target, CKBOOL fixed, char *collisionGroup,
                                         IVP_U_Matrix *massCenterMatrix, VxVector *shiftMassCenter)
 {
     templ->mass = mass;
@@ -244,13 +240,10 @@ void CKPhysicsManager::FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_P
     templ->rot_inertia.set(rotInertia.x, rotInertia.y, rotInertia.z);
     templ->rot_speed_damp_factor.set(rotSpeedDampening.x, rotSpeedDampening.y, rotSpeedDampening.z);
     templ->speed_damp_factor = linearSpeedDampening;
-    char group[IVP_NO_COLL_GROUP_STRING_LEN];
-    if (collisionGroup)
-    {
-        strncpy(group, collisionGroup, sizeof(group) - 1);
-        group[sizeof(group) - 1] = 0;
-        templ->set_nocoll_group_ident(group);
-    }
+    if (collisionGroup && strlen(collisionGroup) > IVP_NO_COLL_GROUP_STRING_LEN)
+        collisionGroup[IVP_NO_COLL_GROUP_STRING_LEN] = 0;
+    templ->set_nocoll_group_ident(collisionGroup);
+
     if (shiftMassCenter)
     {
         IVP_U_Point offset(shiftMassCenter->x, shiftMassCenter->y, shiftMassCenter->z);

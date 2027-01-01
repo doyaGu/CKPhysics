@@ -150,6 +150,14 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
     char name[] = "body1234_long";
     CK3dEntity *chassis = box(ctx, name, .8f, .25f, 1.8f);
     char labels[][10] = {"wheel_FL", "wheel_FR", "wheel_BL", "wheel_BR"};
+    if (stop == CarReset)
+    {
+        strcpy(labels[0], "BR_BLFRFL");
+        CK3dEntity *extra = (CK3dEntity *)ctx->CreateObject(CKCID_3DOBJECT, "child");
+        extra->SetParent(chassis);
+        extra->SetName((CKSTRING)"");
+        check(extra->GetName() && !extra->GetName()[0], "empty child name");
+    }
     for (int i = 0; i < 4; ++i)
     {
         CK3dEntity *wheel = box(ctx, labels[i], .15f, .32f, .32f);
@@ -233,6 +241,9 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
             check(!car->IsInputActive(2) && !car->IsInputActive(6) && car->IsInputActive(8),
                   "only consume active controls");
             check(!strncmp(state->m_Chassis->nocoll_group_ident, name, IVP_NO_COLL_GROUP_STRING_LEN), "car group");
+            check(!strcmp(chassis->GetName(), name), "keep original chassis name");
+            if (stop == CarReset)
+                check(!strcmp(state->m_Wheels[0]->GetName(), labels[0]), "FL takes precedence");
             CKPhysicsManager *world = (CKPhysicsManager *)m;
             check(world->m_CollisionSurfaces.Find(XString("body1234_long_Surface")) != world->m_CollisionSurfaces.End(),
                   "chassis surface");

@@ -98,7 +98,7 @@ int Physicalize(const CKBehaviorContext &behcontext)
     beh->GetInputParameterValue(ELASTICITY, &elasticity);
     float mass = 1.0f;
     beh->GetInputParameterValue(MASS, &mass);
-    CKSTRING group = (CKSTRING)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
+    char *group = (char *)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
     CKBOOL startFrozen = FALSE;
     beh->GetInputParameterValue(START_FROZEN, &startFrozen);
     CKBOOL enableCollision = TRUE;
