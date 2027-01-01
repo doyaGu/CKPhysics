@@ -27,6 +27,9 @@ if (TARGET ivp_physics)
 else ()
     set(IVP_INCLUDE_QHULL ON CACHE BOOL "Include the original convex hull builder" FORCE)
     set(IVP_REENTRANT_QHULL OFF CACHE BOOL "Use the original Ipion hull builder" FORCE)
+    # This solver stores the time step and Z acceleration as floats, while
+    # keeping X and Y accelerations wide through the velocity update.
+    set(IVP_TEST_GYROSCOPIC_STEP_REFERENCE "-6.3665027618408203f,-0.05660331386092074,21.458578109741211f")
     add_subdirectory("${PHYSICS_IVP_SOURCE_DIR}" ivp)
     target_include_directories(ivp_controller BEFORE PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ivp_controller")
     get_filename_component(_physics_dir "${PHYSICS_IVP_SOURCE_DIR}" ABSOLUTE)
