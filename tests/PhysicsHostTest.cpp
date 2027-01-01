@@ -47,6 +47,7 @@ static unsigned bits(float f)
 {
     unsigned out;
     memcpy(&out, &f, 4);
+    check((out & 0x7f800000u) != 0x7f800000u, "non-finite sample");
     return out;
 }
 // Minimal four-wheel rig. Exercise the plugin's own car construction and controls.
@@ -132,7 +133,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
     CKBehavior *car = block(ctx, chassis, CKGUID(0x1B744037, 0x7F455BFF));
     car->SetVersion(0x30000);
     void *state = NULL;
-    car->GetLocalParameterValue(0, &state);
+    if (car->GetLocalParameter(0)->GetDataSize() == sizeof(state))
+        car->GetLocalParameterValue(0, &state);
     if (!state)
         car->CallCallbackFunction(CKM_BEHAVIORATTACH);
 
@@ -153,6 +155,8 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
     run(ctx, block(ctx, chassis, CKGUID(0x38A15C52, 0x581B7B9E)));
     if (groundExtent > 0.0f)
         CreateGround(ctx, groundExtent);
+    int previousGear = 0;
+    bool shiftedUp = false, shiftedDown = false;
     car->ActivateInput(0, TRUE);
     for (int i = 0; i < frames; ++i)
     {
@@ -177,9 +181,36 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         car->GetOutputParameterValue(0, &speed);
         car->GetOutputParameterValue(1, &gear);
         car->GetOutputParameterValue(2, &rpm);
+        check(gear >= 0 && gear <= 4 && rpm >= 0, "transmission");
+        if (gear > previousGear)
+            shiftedUp = true;
+        if (gear < previousGear)
+            shiftedDown = true;
+        previousGear = gear;
+        if (groundExtent > 0)
+        {
+            if (i == 20)
+                check(speed > 5 && speed < 8 && p.z > .4f && p.z < .8f, "launch");
+            if (i == 50)
+                check(speed > 15 && p.x < -1 && p.z > 7, "left turn");
+            if (i == 119)
+                check(p.y > -1 && p.y < 0 && p.x < -10 && p.z > 15, "ground contact");
+            if (i == 1199)
+                check(p.y > -.8f && p.y < -.6f && speed > -.1f && speed < .1f, "resting chassis");
+        }
+        else if (i == 119)
+        {
+            if (defaults)
+                check(gear == 3 && p.y < -15 && p.y > -16 && speed < -1, "default car");
+            else if (varied)
+                check(gear == 4 && p.y < -42 && p.y > -43 && speed > 30, "reverse input");
+            else
+                check(gear == 4 && p.y < -38 && p.y > -39 && speed > 10, "airborne car");
+        }
         printf("%d\t%08x\t%08x\t%08x\t%08x\t%08x\t%08x\n", i, bits(p.x), bits(p.y), bits(p.z), bits(speed), gear,
                bits(rpm));
     }
+    check(shiftedUp && (!groundExtent || shiftedDown), "automatic shifting");
     car->ActivateInput(1, TRUE);
     check(car->GetFunction()(c) == CKBR_OK, "car off");
 }
@@ -355,6 +386,9 @@ int main(int argc, char **argv)
                 event->GetOutputParameterValue(3, &speedAtContact);
                 event->GetOutputParameterValue(4, &contact);
                 event->GetOutputParameterValue(5, &shock);
+                check(order == 1 && normal.y < -.99f && contact.y > -2.01f && contact.y < -1.99f,
+                      "collision pair and normal");
+                check(speedAtContact.y < 0 && shock > 0, "impact speed");
             }
             printf("%d\t%08x\t%08x\t%08x\t%08x\t%08x\t%08x\n", i, hit, order, bits(normal.y), bits(speedAtContact.y),
                    bits(contact.y), bits(shock));
@@ -367,13 +401,13 @@ int main(int argc, char **argv)
             if (bounce)
                 check(p.y < -.5f && p.y > -1.5f, "sphere contact");
             else if (varied)
-                check(p.x > 0 && v.z < 0, "variable steps");
+                check(p.x > 7 && p.x < 8 && v.z < -13 && v.z > -14, "variable steps");
             else
-                check(p.y < 0 && v.y < 0 && v.z > 0, "gravity and impulse");
+                check(p.y < -17 && p.y > -18 && v.y < 0 && v.z > 8 && v.z < 9, "gravity and impulse");
         }
     }
     if (collision)
-        check(collisions > 0, "collision events");
+        check(collisions == 2, "collision events");
     run(ctx, remove);
     m->OnCKPostReset();
     CKCloseContext(ctx);

@@ -41,6 +41,8 @@ static CKBehavior *Car[3], *Follow[3];
 static CK3dEntity *Target[3];
 static FILE *Scene, *Inputs, *Trace, *Core;
 static int Frame;
+static int Contact[3][4];
+static float PeakSpeed[3];
 
 static void Read(void *data, int bytes)
 {
@@ -236,9 +238,11 @@ static void Vehicle(int id)
     CKBehavior *b = Car[id] = Block(Context, body, CKGUID(0x1B744037, 0x7F455BFF));
     b->SetVersion(version);
     PhysicsVehicle *state = NULL;
-    b->GetLocalParameterValue(0, &state);
+    if (b->GetLocalParameter(0)->GetDataSize() == sizeof(state))
+        b->GetLocalParameterValue(0, &state);
     if (!state)
         b->CallCallbackFunction(CKM_BEHAVIORATTACH);
+    Check(b->GetLocalParameter(0)->GetDataSize() == sizeof(state), "vehicle state size");
     int flags = 11;
     b->SetLocalParameterValue(1, &flags);
     b->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
@@ -268,6 +272,7 @@ static unsigned Bits(float f)
 {
     unsigned raw;
     memcpy(&raw, &f, 4);
+    Check((raw & 0x7f800000u) != 0x7f800000u, "non-finite race sample");
     return raw;
 }
 
@@ -287,6 +292,14 @@ static void Drive(int id, unsigned mask, float *v)
     b->GetOutputParameterValue(0, &speed);
     b->GetOutputParameterValue(1, &gear);
     b->GetOutputParameterValue(2, &rpm);
+    Check(gear == 0 && rpm >= 0 && rpm < 30000, "manual transmission");
+    Check(speed > -60 && speed < 60 && p.y > -40 && p.y < 10, "track limits");
+    if (speed > PeakSpeed[id])
+        PeakSpeed[id] = speed;
+    if (Frame == 700)
+        Check(speed > 17 && p.x > 70 && p.x < 95 && p.z < -65 && p.z > -80, "start straight");
+    if (Frame == 1250)
+        Check(p.x > 160 && p.x < 200 && p.y < -8 && p.z > 0, "first bend");
     fprintf(Trace, "%d %d %08x %08x %08x %08x %08x %08x\n", Frame, id, Bits(p.x), Bits(p.y), Bits(p.z),
             Bits(speed), (unsigned)gear, Bits(rpm));
     PhysicsVehicle *state = NULL;
@@ -301,6 +314,9 @@ static void Drive(int id, unsigned mask, float *v)
     for (int j = 0; j < 4; j++)
     {
         const IVP_Raycast_Car_Wheel &wheel = WheelAccess::Get((PhysicsRayCar *)state->m_CarSystem, j);
+        Check(wheel.pressure >= 0 && wheel.raycast_dist >= 0 && wheel.raycast_dist < 1, "suspension");
+        if (wheel.pressure > 0)
+            Contact[id][j]++;
         fprintf(Core, " %08x %08x %08x", Bits(wheel.wheel_angular_velocity), Bits(wheel.pressure),
                 Bits(wheel.raycast_dist));
     }
@@ -317,7 +333,7 @@ static void Motion(int id, unsigned mask, float *v)
     Bind(b, 2, v + 19, 12);
     for (int i = 3; i <= 6; i++)
         Bind(b, i, v + 19 + i, 4);
-    Execute(b, mask);
+    Check(Execute(b, mask) == ((mask & 2) ? CKBR_OK : CKBR_ACTIVATENEXTFRAME), "motion controller");
 }
 
 int main(int argc, char **argv)
@@ -383,6 +399,12 @@ int main(int argc, char **argv)
     }
     fprintf(stderr, "frame %d cars %d motion %d\n", Frame, count, targets);
     Check(fields == EOF && feof(Inputs) && Frame == 12234 && count == 36696 && targets == 19694, "incomplete");
+    for (int car = 0; car < 3; car++)
+    {
+        Check(PeakSpeed[car] > (car ? 25 : 20), "race acceleration");
+        for (int wheel = 0; wheel < 4; wheel++)
+            Check(Contact[car][wheel] > 6000, "wheel contact");
+    }
     Check(fclose(Core) == 0 && fclose(Trace) == 0, "write");
     fclose(Inputs);
     fclose(Scene);

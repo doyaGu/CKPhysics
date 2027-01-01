@@ -5,6 +5,11 @@ if (NOT result STREQUAL "0")
     message(FATAL_ERROR "Physics race host exited with ${result}")
 endif ()
 
+# The host checks behavior in both modes. Only emulated arithmetic has a bitwise reference.
+if (DEFINED EXACT AND NOT EXACT)
+    return()
+endif ()
+
 foreach (suffix trace core)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol
             "${RACE}/original.${suffix}" "romount.${suffix}"

@@ -25,6 +25,8 @@ cmake -S Source/BuildingBlocks/Physics/tests/retail-host -B build/physics-vt21 -
 cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog --parallel 1
 ```
 
+Use `-DNEMO_X87=SOFT` or `-DNEMO_X87=OFF` for both the NeMo2 and Win32 SDK builds. `AUTO` leaves each library's settings in effect. The vehicle tests check acceleration, steering, automatic shifting, contact and settling in both modes. The collision tests check the pair, contact point, normal and impact. With emulation enabled the tests also compare the complete output against the original DLL.
+
 The new plugin sources use C++98 syntax, engine containers and the global scope. The NeMo2 and IVP dependency headers require a newer compiler mode. The tested MSVC NeMo2 builds use C++17 mode.
 
 ## Differential tests
@@ -74,9 +76,11 @@ The first divergence at frame 706 came from the second body's pending angular ve
 
 ## ROMOUNT replay under NeMo2
 
-[PhysicsRaceTest.cpp](tests/PhysicsRaceTest.cpp) loads CK2_3D and Physics into a fresh CKContext. It recreates the track and three vehicles from the original building block parameters. Each tick runs the manager and replays the recorded car inputs and motion targets in order. The host takes no reference trajectory as input. [CheckRace.cmake](tests/CheckRace.cmake) compares both output files after the process exits, allowing only line ending differences.
+[PhysicsRaceTest.cpp](tests/PhysicsRaceTest.cpp) loads CK2_3D and Physics into a fresh CKContext. It recreates the track and three vehicles from the original building block parameters. Each tick runs the manager and replays the recorded car inputs and motion targets in order. The host takes no reference trajectory as input. With emulation enabled [CheckRace.cmake](tests/CheckRace.cmake) compares both output files after the process exits, allowing only line ending differences.
 
 Configure a desktop tests preset with `-DNEMO_MODULES=Physics -DNEMO_X87=SOFT -DPHYSICS_RACE_DIR=<absolute path to analysis/replay/romount>`. Build `physics_race` and run `ctest --test-dir <build> -C Release -R "^physics_romount$" --no-tests=error --output-on-failure`. The fixture stays in the game workspace. The other tests work without it.
+
+With `OFF`, the host checks callback order, controller returns, finite state, acceleration, track bounds and wheel contact. The recorded AI targets are fixed. Small trajectory differences after contact can cause an opponent to miss a turn and stay against a barrier. Use a fresh Win32 game run with live AI to check lap completion and scoring. A successful native arithmetic replay alone does not establish that all three cars finished.
 
 The replay used IVP `8d3b2f8ea686543773eda3947a7aa09e1747c6e6` and libx87 `d9a74afe1fa9fa4d82edb8625c4dadbc828ca9fc`. Windows x86 and x64, Linux x64 under WSL2, Linux ARM64 under QEMU and Android arm64-v8a under the emulator's native bridge matched every sampled word. Commit `0f5cdfb` also matched every sampled word on Windows 11 ARM64, macOS x86_64 on Intel and macOS arm64 on a virtual Apple M2 Pro. Each hosted runner verified the architecture of the executable and both plugins. Neither Mac used Rosetta. Game scripts and scoring were checked separately in the original Win32 host.
 

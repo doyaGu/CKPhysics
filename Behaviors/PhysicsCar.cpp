@@ -74,8 +74,12 @@ CKERROR CreatePhysicsCarProto(CKBehaviorPrototype **pproto)
 
 int PhysicsCar(const CKBehaviorContext &behcontext)
 {
+    CKParameterLocal *state = behcontext.Behavior->GetLocalParameter(0);
+    if (!state || state->GetDataSize() != sizeof(PhysicsVehicle *))
+        return CKBR_OWNERERROR;
+
     PhysicsVehicle *car = NULL;
-    behcontext.Behavior->GetLocalParameterValue(0, &car);
+    state->GetValue(&car);
     if (!car)
         return CKBR_OWNERERROR;
     return car->Execute(behcontext);

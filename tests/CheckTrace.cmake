@@ -25,6 +25,11 @@ if (NOT count EQUAL required)
     message(FATAL_ERROR "Expected ${required} frames, got ${count}")
 endif ()
 
+# The host checks behavior in both modes. Only emulated arithmetic has a bitwise reference.
+if (DEFINED EXACT AND NOT EXACT)
+    return()
+endif ()
+
 # Hash the complete reference stream with LF separators and no trailing newline.
 set(sha_bounce edb8156510a0f2d142342b6d167bdb0395085f2737afa9711ecc148bb0ceb845)
 set(sha_car-contact 0b107d5782833bc35754759b29c4ddd7a79bbdc344f46bae7ba2a9ba2b29e1df)
