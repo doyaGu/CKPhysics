@@ -66,10 +66,7 @@ int ModifyPhysicsMotor(const CKBehaviorContext &behcontext)
     if (!man)
         return CKBR_GENERICERROR;
 
-    int motorHandle = 0;
-    beh->GetInputParameterValue(MOTOR_HANDLE, &motorHandle);
-
-    IVP_Actuator_Rot_Mot *motor = (IVP_Actuator_Rot_Mot *)man->GetController(motorHandle, PHYSICS_MOTOR);
+    IVP_Actuator_Rot_Mot *motor = (IVP_Actuator_Rot_Mot *)man->GetController(beh);
     if (!motor)
         return CKBR_OWNERERROR;
 

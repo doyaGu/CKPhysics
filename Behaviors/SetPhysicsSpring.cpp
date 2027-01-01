@@ -177,7 +177,8 @@ int SetPhysicsSpring(const CKBehaviorContext &behcontext)
         spring = new PhysicsSpring(man, &t);
     }
 
-    man->StoreLink(beh, PHYSICS_SPRING, spring, ent, other);
+    if (beh->GetOutputParameterCount())
+        beh->SetOutputParameterValue(0, &spring, sizeof(spring));
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

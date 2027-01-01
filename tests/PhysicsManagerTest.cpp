@@ -169,12 +169,13 @@ int main(int argc, char **argv)
     check(entity->GetAttributeParameter(type) != NULL, "unmarked object");
 
     CKParameterLocal *handle = context->CreateCKParameterLocal("Spring", CKGUID(0x51DE00D5, 0x2FD06A67));
-    int value = 71;
+    check(handle && handle->GetDataSize() == sizeof(void *), "spring pointer size");
+    void *value = entity;
     handle->SetValue(&value);
     manager->OnCKPostReset();
     check(!physics->m_Environment && !physics->m_Listener, "reset world");
     handle->GetValue(&value);
-    check(value == 0, "reset handle");
+    check(value == NULL, "reset handle");
     check(entity->GetAttributeParameter(type) == NULL, "reset body");
     check(!(entity->GetMoveableFlags() & VX_MOVEABLE_DONTUPDATEFROMPARENT), "release transform");
     check(SurfaceCount(manager) == 0, "cache across reset");
@@ -188,13 +189,30 @@ int main(int argc, char **argv)
 
     manager->OnCKPlay();
     Physicalize(context, entity, FALSE);
+    char otherName[] = "Other box";
+    CK3dEntity *other = box(context, otherName, 1, 2, 3);
+    VxVector position(8, 0, 0);
+    other->SetPosition(&position);
+    Physicalize(context, other, FALSE);
+    PhysicsObject *first = NULL, *second = NULL;
+    entity->GetAttributeParameter(type)->GetValue(&first);
+    other->GetAttributeParameter(type)->GetValue(&second);
+    check(first && second && first->m_SurfaceManager == second->m_SurfaceManager, "shared surface");
     CheckStoredSurface(manager, entity->GetAttributeParameter(type));
     PhysicsCollisionSurfaceTable::Iterator it = physics->m_CollisionSurfaces.Find(XString("Box_Surface"));
     check(it != physics->m_CollisionSurfaces.End() && (*it).m_Save && !(*it).m_Rebuild, "stored surface flags");
     check(((size_t)(*it).m_CompactSurface & 15) == 0, "surface alignment");
+    check((*it).m_SurfaceManager != second->m_SurfaceManager, "replacement surface");
+    IVP_SurfaceManager_Polygon *old = (IVP_SurfaceManager_Polygon *)second->m_SurfaceManager;
+    const IVP_Compact_Surface *surface = old->get_compact_surface();
+    int size = surface->get_size();
     CheckSprings(context, physics, entity);
     context->DestroyObject(entity);
     check(physics->m_Springs.Size() == 0, "body deletion removed both springs");
+    manager->PreProcess();
+    check(second->m_SurfaceManager == old && old->get_compact_surface() == surface &&
+          surface->get_size() == size, "surviving polygon");
+    context->DestroyObject(other);
     check(am->GetGlobalAttributeListPtr(type).Size() == 0, "remove body");
     manager->OnCKPostReset();
     check(SurfaceCount(manager) == 1, "persistent cache");

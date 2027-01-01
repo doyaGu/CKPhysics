@@ -1,4 +1,5 @@
 #include "PhysicsTest.h"
+#include "PhysicsVehicle.h"
 
 static void run(CKContext *ctx, CKBehavior *b)
 {
@@ -61,7 +62,21 @@ static void CreateGround(CKContext *ctx, float extent)
     run(ctx, ground);
 }
 
-static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames)
+enum CarStop
+{
+    CarOff,
+    KeepAll,
+    RemoveBody,
+    RemoveWheels,
+    RemoveAll,
+    CarReset,
+    WheelDeleted,
+    BodyRemoved,
+    WorldReset
+};
+
+static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames,
+                  CarStop stop = CarOff)
 {
     char name[] = "body";
     CK3dEntity *chassis = box(ctx, name, .8f, .25f, 1.8f);
@@ -75,11 +90,18 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
     }
     CKBehavior *car = block(ctx, chassis, CKGUID(0x1B744037, 0x7F455BFF));
     car->SetVersion(0x30000);
-    void *state = NULL;
+    PhysicsVehicle *state = NULL;
     if (car->GetLocalParameter(0)->GetDataSize() == sizeof(state))
         car->GetLocalParameterValue(0, &state);
     if (!state)
         car->CallCallbackFunction(CKM_BEHAVIORATTACH);
+
+    if (stop != CarOff)
+    {
+        int flags = varied ? 2 : 0;
+        car->SetLocalParameterValue(1, &flags);
+        car->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+    }
 
     float body[] = {1.6f, .8f, .3f, .2f, .1f, 1, -.2f, .4f, 1, 10, -.2f, .5f, .3f, .5f, 0, 20};
     float axle[] = {.08f, 2.2f, .2f, .01f, .02f, 1, 70, 5, .9f, 6, 15,
@@ -117,6 +139,47 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         }
         check(result == CKBR_ACTIVATENEXTFRAME, "car active");
         m->PreProcess();
+        if (stop != CarOff)
+        {
+            car->GetLocalParameterValue(0, &state);
+            check(state && state->m_CarSystem && state->m_Chassis, "active car state");
+            if (stop <= CarReset)
+            {
+                int mask = stop == CarReset ? 0 : stop - KeepAll;
+                if (stop == CarReset)
+                    car->CallCallbackFunction(CKM_BEHAVIORRESET);
+                else
+                {
+                    car->GetInputParameter(3)->GetRealSource()->SetValue(&mask);
+                    car->ActivateInput(1, TRUE);
+                    check(car->GetFunction()(c) == CKBR_OK, "selective car off");
+                }
+                check(!state->m_CarSystem && (state->m_Chassis != NULL) == !(mask & 1), "retained chassis");
+                for (int n = 0; n < 4; ++n)
+                    check((state->m_Wheels[n] != NULL) == !(mask & 2), "retained wheel");
+
+                mask = 3;
+                car->GetInputParameter(3)->GetRealSource()->SetValue(&mask);
+                car->ActivateInput(1, TRUE);
+                check(car->GetFunction()(c) == CKBR_OK, "second car off");
+                CKAttributeManager *am = ctx->GetAttributeManager();
+                CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
+                check(!am->GetGlobalAttributeListPtr(type).Size(), "all car parts removed");
+            }
+            else if (stop == WheelDeleted)
+                ctx->DestroyObject(chassis->GetChild(0));
+            else if (stop == BodyRemoved)
+                chassis->RemoveAttribute(ctx->GetAttributeManager()->GetAttributeTypeByName("Physics Object"));
+            else
+                m->OnCKPostReset();
+
+            for (int n = 0; n < car->GetInputCount(); ++n)
+                car->ActivateInput(n, FALSE);
+            check(car->GetFunction()(c) == CKBR_OK, "car released");
+            car->CallCallbackFunction(CKM_BEHAVIORRESET);
+            m->OnCKPostReset();
+            return;
+        }
         VxVector p;
         chassis->GetPosition(&p);
         int gear = 0;
@@ -171,9 +234,11 @@ int main(int argc, char **argv)
     const bool variedCar = argc > 1 && !strcmp(argv[argc - 1], "--car-varied");
     const bool groundCar = argc > 1 && !strcmp(argv[argc - 1], "--car-ground");
     const bool contactCar = argc > 1 && !strcmp(argv[argc - 1], "--car-contact");
+    const bool carStop = argc > 1 && !strcmp(argv[argc - 1], "--car-stop");
+    const bool lifetime = argc > 1 && !strcmp(argv[argc - 1], "--car-lifetime");
     const bool vehicle =
         defaults || variedCar || groundCar || contactCar || (argc > 1 && !strcmp(argv[argc - 1], "--car"));
-    if (bounce || varied || vehicle)
+    if (bounce || varied || vehicle || lifetime || carStop)
         --argc;
     if (argc < 3)
         return 1;
@@ -188,6 +253,15 @@ int main(int argc, char **argv)
     if (argc > 3)
         check(rt && rt != m, "independent managers");
     fprintf(stderr, "managers ready\n");
+    if (lifetime || carStop)
+    {
+        for (int mode = 0; mode < 2; ++mode)
+            for (int stop = KeepAll; stop <= (carStop ? CarReset : WorldReset); ++stop)
+                drive(ctx, m, false, mode != 0, 0, 1, (CarStop)stop);
+        CKCloseContext(ctx);
+        CKShutdown();
+        return 0;
+    }
     if (vehicle)
     {
         // Keep the overturned chassis on the mesh through the low-speed friction phase.

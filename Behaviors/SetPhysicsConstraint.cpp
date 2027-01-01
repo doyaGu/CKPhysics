@@ -149,7 +149,8 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
     beh->GetInputParameterValue(FORCE_FACTOR, &t.force_factor);
     beh->GetInputParameterValue(DAMP_FACTOR, &t.damp_factor);
     IVP_Constraint *constraint = man->CreateConstraint(&t);
-    man->StoreLink(beh, PHYSICS_CONSTRAINT, constraint, ent, other);
+    if (beh->GetOutputParameterCount())
+        beh->SetOutputParameterValue(0, &constraint, sizeof(constraint));
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

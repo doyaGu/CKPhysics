@@ -1,14 +1,15 @@
 #include "PhysicsRayCar.h"
+#include "PhysicsVehicle.h"
 #include "ivp_compact_ledge.hxx"
 #include "ivp_ray_solver.hxx"
 #include "ivp_solver_core_reaction.hxx"
 #include "VxScalar.h"
 #include <math.h>
 
-PhysicsRayCar::PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System *car)
-    : IVP_Controller_Raycast_Car(manager->GetEnvironment(), car)
+PhysicsRayCar::PhysicsRayCar(PhysicsVehicle *vehicle, IVP_Template_Car_System *car)
+    : IVP_Controller_Raycast_Car(vehicle->m_PhysicsManager->GetEnvironment(), car), PhysicsCarListener(vehicle)
 {
-    m_PhysicsManager = manager;
+    m_PhysicsManager = vehicle->m_PhysicsManager;
     m_SpeedSquared = 0.0f;
     m_CounterTorque = car->body_counter_torque_factor;
     for (int i = 0; i < n_wheels; ++i)
@@ -26,12 +27,14 @@ PhysicsRayCar::PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System 
         wheel.friction_of_wheel = car->friction_of_wheel[i];
         wheel.torque = 0.0f;
     }
+    Attach(car_body, m_Wheels);
     m_PhysicsManager->m_RayCars.PushBack(this);
 }
 
 PhysicsRayCar::~PhysicsRayCar()
 {
     m_PhysicsManager->m_RayCars.Remove(this);
+    Detach(car_body, m_Wheels);
 }
 
 void PhysicsRayCar::do_raycasts(IVP_Event_Sim *event, int count, IVP_Ray_Solver_Template *rays, IVP_Ray_Hit *hits,

@@ -11,10 +11,14 @@ void PhysicsVehicle::Reset()
 {
     if (m_CarSystem)
     {
-        m_PhysicsManager->UnregisterVehicle(this);
         delete m_CarSystem;
         m_CarSystem = NULL;
     }
+}
+
+void PhysicsVehicle::Clear()
+{
+    Reset();
     m_Chassis = NULL;
     for (int i = 0; i < 4; ++i)
         m_Wheels[i] = NULL;
@@ -94,8 +98,6 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    if (!man->GetEnvironment())
-        return CKBR_GENERICERROR;
 
     int carSettings = 0;
     beh->GetLocalParameterValue(1, &carSettings);
@@ -107,17 +109,25 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
     if (beh->IsInputActive(1))
     {
         beh->ActivateInput(1, FALSE);
-        CK3dEntity *wheels[4];
-        memcpy(wheels, m_Wheels, sizeof(wheels));
         Reset();
         int mask = 3;
         beh->GetInputParameterValue(3, &mask);
         if (mask & 1)
+        {
             man->RemoveBody(e);
+            m_Chassis = NULL;
+        }
         if (mask & 2)
+        {
             for (int i = 0; i < 4; ++i)
-                if (wheels[i])
-                    man->RemoveBody(wheels[i]);
+            {
+                if (m_Wheels[i])
+                {
+                    man->RemoveBody(m_Wheels[i]);
+                    m_Wheels[i] = NULL;
+                }
+            }
+        }
         beh->ActivateOutput(1, TRUE);
         return CKBR_OK;
     }
@@ -183,6 +193,8 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             sprintf(group, "%u", (unsigned int)e->GetID());
             XArray<CK3dEntity *> built;
 
+            if (!man->GetEnvironment())
+                return CKBR_GENERICERROR;
             man->SetPhysicsPrecision();
             t.car_body = BuildCarPart(man, chassis, axles, group, built, e, -1, 0, FALSE);
             if (!t.car_body)
@@ -213,7 +225,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     radius <= 0 ? NULL : BuildCarPart(man, chassis, axles, group, built, w, i, radius, flags & 2);
                 if (radius <= 0 || !t.car_wheel[i])
                 {
-                    Reset();
+                    Clear();
                     for (int n = 0; n < built.Size(); ++n)
                         man->RemoveBody(built[n]);
                     return CKBR_GENERICERROR;
@@ -234,18 +246,17 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     m_Radius = radius;
             }
             if (flags & 2)
-                m_CarSystem = new PhysicsRayCar(man, &t);
+                m_CarSystem = new PhysicsRayCar(this, &t);
             else
-                m_CarSystem = CreateCarSystem(man->GetEnvironment(), &t);
+                m_CarSystem = CreateCarSystem(this, &t);
 
             if (!m_CarSystem)
             {
-                Reset();
+                Clear();
                 for (int n = 0; n < built.Size(); ++n)
                     man->RemoveBody(built[n]);
                 return CKBR_GENERICERROR;
             }
-            man->RegisterVehicle(this);
             beh->ActivateOutput(0, TRUE);
         }
     }

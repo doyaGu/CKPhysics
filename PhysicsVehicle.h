@@ -19,6 +19,7 @@ public:
     }
     ~PhysicsVehicle() { Reset(); }
     void Reset();
+    void Clear();
     int Execute(const CKBehaviorContext &behcontext);
     void Update(const CKBehaviorContext &behcontext);
 

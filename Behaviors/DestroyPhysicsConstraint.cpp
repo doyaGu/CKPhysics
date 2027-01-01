@@ -58,8 +58,10 @@ int DestroyPhysicsConstraint(const CKBehaviorContext &behcontext)
     if (!man)
         return CKBR_GENERICERROR;
 
-    if (!man->DestroyLink(beh, PHYSICS_CONSTRAINT))
+    IVP_Controller *controller = man->ReleaseController(beh);
+    if (!controller)
         return CKBR_OWNERERROR;
+    delete controller;
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

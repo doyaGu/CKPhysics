@@ -2,7 +2,6 @@
 // Modified for the Virtools Physics manager.
 #include "CKPhysicsManager.h"
 #include "Convert.h"
-#include "PhysicsVehicle.h"
 #include "PhysicsRayCar.h"
 #include "ivp_core.hxx"
 #include "VxMemory.h"
@@ -26,26 +25,6 @@
 #include "ivu_fpu.hxx"
 
 #include <float.h>
-
-// The CK parameter ABI uses four-byte handles even on 64-bit hosts.
-// IVP owns the controllers. These references are valid only for this world.
-struct PhysicsController
-{
-    IVP_Controller *m_Controller;
-    PhysicsLinkType m_Type;
-    CK_ID m_First;
-    CK_ID m_Second;
-};
-
-typedef XNHashTable<PhysicsController, int> PhysicsControllerTable;
-
-class PhysicsEnvironmentData
-{
-public:
-    PhysicsControllerTable m_Controllers;
-    XArray<PhysicsVehicle *> m_Vehicles;
-    XArray<PhysicsCollisionSurface> m_ReplacedSurfaces;
-};
 
 static CKERROR CreatePhysicsParameter(CKParameter *param)
 {
@@ -118,7 +97,7 @@ CKPhysicsManager::CKPhysicsManager(CKContext *context)
 
     desc.TypeName = "Physics Spring";
     desc.Guid = PhysicsSpringGuid();
-    desc.DefaultSize = 4;
+    desc.DefaultSize = sizeof(IVP_Controller *);
     desc.CreateDefaultFunction = CreatePhysicsParameter;
     desc.DeleteFunction = DeletePhysicsParameter;
     desc.SaveLoadFunction = SaveLoadPhysicsParameter;
@@ -203,9 +182,12 @@ CKERROR CKPhysicsManager::OnCKPostReset()
 
     for (int i = 0; i < m_Parameters.Size(); ++i)
     {
-        int *value = (int *)m_Parameters[i]->GetWriteDataPtr();
+        CKParameter *parameter = m_Parameters[i];
+        if (!parameter)
+            continue;
+        void *value = parameter->GetWriteDataPtr();
         if (value)
-            *value = 0;
+            memset(value, 0, parameter->GetDataSize());
     }
     return CK_OK;
 }
@@ -255,7 +237,6 @@ IVP_Environment *CKPhysicsManager::GetEnvironment()
     m_Environment->set_client_data_compare(EntityIdentityLess);
 #endif
 
-    m_Environment->client_data = new PhysicsEnvironmentData;
     IVP_U_Point gravity = IVP_U_Point(0.0, -9.81, 0.0);
     m_Environment->set_gravity(&gravity);
     m_Listener = new PhysicsCollisionListener(this);
@@ -279,23 +260,64 @@ static void DeleteCollisionSurface(PhysicsCollisionSurface &entry)
     delete entry.m_SurfaceManager;
 }
 
+// A name can be replaced while several polygons still use the previous geometry.
+class PhysicsSurfaceListener : public IVP_Listener_Object
+{
+public:
+    explicit PhysicsSurfaceListener(const PhysicsCollisionSurface &surface) : m_Surface(surface), m_Count(0) {}
+
+    virtual void event_object_deleted(IVP_Event_Object *event)
+    {
+        event->real_object->remove_listener_object(this);
+        if (!--m_Count)
+        {
+            DeleteCollisionSurface(m_Surface);
+            delete this;
+        }
+    }
+
+    virtual void event_object_created(IVP_Event_Object *) {}
+    virtual void event_object_revived(IVP_Event_Object *) {}
+    virtual void event_object_frozen(IVP_Event_Object *) {}
+
+    PhysicsCollisionSurface m_Surface;
+    int m_Count;
+};
+
+void CKPhysicsManager::ReleaseCollisionSurface(PhysicsCollisionSurface &entry)
+{
+    PhysicsSurfaceListener *listener = NULL;
+    if (m_Environment)
+    {
+        CKAttributeManager *am = m_Context->GetAttributeManager();
+        const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(m_ObjectType);
+        for (int i = 0; i < objects.Size(); ++i)
+        {
+            PhysicsObject *object = GetPhysicsObject((CK3dEntity *)objects[i]);
+            if (!object || !object->m_RealObject || object->m_SurfaceManager != entry.m_SurfaceManager)
+                continue;
+            if (!listener)
+                listener = new PhysicsSurfaceListener(entry);
+            ++listener->m_Count;
+            object->m_RealObject->add_listener_object(listener);
+        }
+    }
+    if (!listener)
+        DeleteCollisionSurface(entry);
+}
+
 void CKPhysicsManager::DestroyEnvironment()
 {
-    StopCars(0);
     m_RayCars.Clear();
     m_Springs.Clear();
     if (m_Environment)
     {
-        PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
         m_Environment->remove_listener_collision_global(m_Listener);
         delete m_Listener;
         m_Listener = NULL;
         delete m_Environment;
         m_Environment = NULL;
         m_FixedObject.m_RealObject = NULL;
-        for (int i = 0; i < data->m_ReplacedSurfaces.Size(); ++i)
-            DeleteCollisionSurface(data->m_ReplacedSurfaces[i]);
-        delete data;
     }
     for (int i = 0; i < m_LiquidSurfaces.Size(); ++i)
         delete m_LiquidSurfaces[i];
@@ -374,14 +396,7 @@ void CKPhysicsManager::AddCollisionSurface(const char *name, IVP_SurfaceManager 
     PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Find(key);
     if (it != m_CollisionSurfaces.End())
     {
-        // Existing polygons still refer to the previous surface until the world is destroyed.
-        if (m_Environment)
-        {
-            PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-            data->m_ReplacedSurfaces.PushBack(*it);
-        }
-        else
-            DeleteCollisionSurface(*it);
+        ReleaseCollisionSurface(*it);
         *it = entry;
     }
     else
@@ -395,7 +410,7 @@ void CKPhysicsManager::DeleteStoredSurface(const char *name)
     PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Find(XString(name));
     if (it == m_CollisionSurfaces.End())
         return;
-    DeleteCollisionSurface(*it);
+    ReleaseCollisionSurface(*it);
     m_CollisionSurfaces.Remove(it);
 }
 
@@ -405,7 +420,7 @@ void CKPhysicsManager::DeleteCollisionSurfaces(CKBOOL rebuildOnly)
     {
         if (!rebuildOnly || (*it).m_Rebuild)
         {
-            DeleteCollisionSurface(*it);
+            ReleaseCollisionSurface(*it);
             it = m_CollisionSurfaces.Remove(it);
         }
         else
@@ -505,50 +520,8 @@ void CKPhysicsManager::RegisterAttributes()
     am->SetAttributeCategory(m_RayMaterial, "Physics Manager");
 }
 
-void CKPhysicsManager::RegisterVehicle(PhysicsVehicle *vehicle)
-{
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    data->m_Vehicles.PushBack(vehicle);
-}
-
-void CKPhysicsManager::UnregisterVehicle(PhysicsVehicle *vehicle)
-{
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    data->m_Vehicles.Remove(vehicle);
-}
-
-void CKPhysicsManager::StopCars(CK_ID id)
-{
-    if (!m_Environment)
-        return;
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    for (int i = data->m_Vehicles.Size() - 1; i >= 0; --i)
-    {
-        PhysicsVehicle *car = data->m_Vehicles[i];
-        CK3dEntity *body = (CK3dEntity *)car->m_Chassis->client_data;
-        CKBOOL stop = !id || (body && body->GetID() == id);
-        for (int j = 0; j < 4; ++j)
-            if (car->m_Wheels[j] && car->m_Wheels[j]->GetID() == id)
-                stop = TRUE;
-        if (stop)
-            car->Reset();
-    }
-}
-
 void CKPhysicsManager::DetachObject(CK3dEntity *entity)
 {
-    CK_ID owner = entity->GetID();
-    StopCars(owner);
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    PhysicsControllerTable &controllers = data->m_Controllers;
-    for (PhysicsControllerTable::Iterator it = controllers.Begin(); it != controllers.End();)
-    {
-        if ((*it).m_First == owner || (*it).m_Second == owner)
-            it = controllers.Remove(it);
-        else
-            ++it;
-    }
-
     IVP_Real_Object *body = GetBody(entity);
     if (!body)
         return;
@@ -830,65 +803,64 @@ CKERROR CKPhysicsManager::RetrieveLink(CKBehavior *beh, int setting)
     return CK_OK;
 }
 
-void CKPhysicsManager::StoreLink(CKBehavior *beh, PhysicsLinkType type, IVP_Controller *controller,
-                                 CK3dEntity *first, CK3dEntity *second)
+static CKBOOL HasController(IVP_Real_Object *body, IVP_Controller *controller)
 {
-    if (!beh->GetOutputParameterCount())
-        return;
-
-    int handle = 0;
-    if (controller)
-    {
-        PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-        CKDWORD key = (CKDWORD)(size_t)controller;
-        while (!key || data->m_Controllers.Find((int)key) != data->m_Controllers.End())
-            ++key;
-        handle = (int)key;
-        PhysicsController entry = {controller, type, first ? first->GetID() : 0, second ? second->GetID() : 0};
-        data->m_Controllers.Insert(handle, entry);
-    }
-    beh->SetOutputParameterValue(0, &handle);
+    if (!body)
+        return FALSE;
+    if (body->get_core()->controllers_of_core.index_of(controller) >= 0)
+        return TRUE;
+    // Fixed anchors have no movable core in the controller's core list.
+    for (IVP_Anchor *anchor = body->get_first_anchor(); anchor; anchor = anchor->get_next_anchor())
+        if (anchor->l_actuator == controller)
+            return TRUE;
+    return FALSE;
 }
 
-IVP_Controller *CKPhysicsManager::GetController(int handle, PhysicsLinkType type)
-{
-    if (!handle || !m_Environment)
-        return NULL;
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    PhysicsControllerTable::Iterator it = data->m_Controllers.Find(handle);
-    if (it == data->m_Controllers.End() || (*it).m_Type != type)
-        return NULL;
-    return (*it).m_Controller;
-}
-
-CKBOOL CKPhysicsManager::DestroyLink(CKBehavior *beh, PhysicsLinkType type)
+IVP_Controller *CKPhysicsManager::GetController(CKBehavior *beh)
 {
     CKParameterIn *input = beh->GetInputParameter(0);
     CKParameter *source = input ? input->GetRealSource() : NULL;
-    int handle = 0;
-    if (source)
-        source->GetValue(&handle);
-    IVP_Controller *controller = GetController(handle, type);
+    IVP_Controller *controller = NULL;
+    if (!m_Environment || !source || source->GetDataSize() != sizeof(controller))
+        return NULL;
+    source->GetValue(&controller);
     if (!controller)
-        return FALSE;
+        return NULL;
 
-    *(int *)source->GetWriteDataPtr() = 0;
+    // Destroy can leave other parameters unchanged. Check membership before using a copied pointer.
+    if (HasController(m_FixedObject.m_RealObject, controller))
+        return controller;
+    const XObjectPointerArray &objects = m_Context->GetAttributeManager()->GetGlobalAttributeListPtr(m_ObjectType);
+    for (int i = 0; i < objects.Size(); ++i)
+        if (HasController(GetBody((CK3dEntity *)objects[i]), controller))
+            return controller;
+    return NULL;
+}
+
+IVP_Controller *CKPhysicsManager::ReleaseController(CKBehavior *beh)
+{
+    IVP_Controller *controller = GetController(beh);
+    if (!controller)
+        return NULL;
+
+    CKParameter *source = beh->GetInputParameter(0)->GetRealSource();
+    *(IVP_Controller **)source->GetWriteDataPtr() = NULL;
     CKBOOL update = TRUE;
     beh->GetLocalParameterValue(0, &update);
     if (update)
     {
         for (int i = 0; i < m_Parameters.Size(); ++i)
         {
-            int *value = (int *)m_Parameters[i]->GetWriteDataPtr();
-            if (value && *value == handle)
-                *value = 0;
+            CKParameter *parameter = m_Parameters[i];
+            if (!parameter || parameter->GetDataSize() != sizeof(controller))
+                continue;
+            IVP_Controller **value = (IVP_Controller **)parameter->GetWriteDataPtr();
+            if (value && *value == controller)
+                *value = NULL;
         }
     }
     IVP_U_Vector<IVP_Core> *cores = controller->get_associated_controlled_cores();
     if (cores && cores->len() && cores->element_at(0))
         cores->element_at(0)->ensure_core_in_simulation_delayed();
-    PhysicsEnvironmentData *data = (PhysicsEnvironmentData *)m_Environment->client_data;
-    data->m_Controllers.Remove(handle);
-    delete controller;
-    return TRUE;
+    return controller;
 }

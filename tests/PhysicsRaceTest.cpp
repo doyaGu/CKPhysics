@@ -415,6 +415,12 @@ int main(int argc, char **argv)
     fclose(Scene);
     manager->OnCKPostReset();
     Check(!physics->m_RayCars.Size() && !physics->m_RayCars.Allocated(), "ray car storage released");
+    for (int car = 0; car < 3; ++car)
+    {
+        PhysicsVehicle *vehicle = NULL;
+        Car[car]->GetLocalParameterValue(0, &vehicle);
+        Check(vehicle && !vehicle->m_CarSystem && !vehicle->m_Chassis, "vehicle released on reset");
+    }
     CKCloseContext(Context);
     CKShutdown();
     return 0;

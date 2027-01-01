@@ -112,7 +112,8 @@ int SetPhysicsMotor(const CKBehaviorContext &behcontext)
     t.power = power;
     t.max_torque = maxTorque;
     IVP_Actuator_Rot_Mot *motor = IVP_Controller_Factory::create_rotmot(man->GetEnvironment(), &t);
-    man->StoreLink(beh, PHYSICS_MOTOR, motor, ent, NULL);
+    if (beh->GetOutputParameterCount())
+        beh->SetOutputParameterValue(0, &motor, sizeof(motor));
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

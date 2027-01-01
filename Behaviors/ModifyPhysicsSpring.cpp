@@ -68,10 +68,7 @@ int ModifyPhysicsSpring(const CKBehaviorContext &behcontext)
     if (!man)
         return CKBR_GENERICERROR;
 
-    int springHandle = 0;
-    beh->GetInputParameterValue(SPRING_HANDLE, &springHandle);
-
-    IVP_Controller *controller = man->GetController(springHandle, PHYSICS_SPRING);
+    IVP_Controller *controller = man->GetController(beh);
     if (!controller)
         return CKBR_OWNERERROR;
 

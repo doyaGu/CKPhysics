@@ -276,14 +276,15 @@ static void LinkTest(int id, bool world, bool option)
         Object(b, 4, First);
     }
     Execute(b);
-    int handle = 0;
+    IVP_Controller *handle = NULL;
+    check(b->GetOutputParameter(0)->GetDataSize() == sizeof(handle), "controller pointer size");
     b->GetOutputParameterValue(0, &handle);
     CKPhysicsManager *physics = (CKPhysicsManager *)Manager;
     check(physics->m_Springs.Size() == (id == TestSetPhysicsSpring ? 1 : 0), "spring table");
     if (id == TestSetPhysicsSpring)
     {
         PhysicsSpringTable::Iterator it = physics->m_Springs.Begin();
-        check(handle == (int)(size_t)it.GetKey(), "spring handle");
+        check(handle == it.GetKey(), "spring handle");
         check((*it).m_Entities[0] == First && (*it).m_Entities[1] == (world ? NULL : Second), "spring bodies");
         check((*it).m_Positions[0].x == 0 && (*it).m_Positions[1].x == (world ? 3 : 0), "spring anchors");
     }
@@ -306,7 +307,7 @@ static void LinkTest(int id, bool world, bool option)
     remove->SetLocalParameterValue(0, &update);
     Execute(remove);
     check(!physics->m_Springs.Size(), "spring removed");
-    int input = -1;
+    IVP_Controller *input = handle;
     remove->GetInputParameterValue(0, &input);
     b->GetOutputParameterValue(0, &handle);
     printf("after %d %d\n", input != 0, handle != 0);

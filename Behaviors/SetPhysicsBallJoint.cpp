@@ -120,7 +120,8 @@ int SetPhysicsBallJoint(const CKBehaviorContext &behcontext)
         t.set_ballsocket_ws(o, &p, second);
     }
     IVP_Constraint *constraint = man->CreateConstraint(&t);
-    man->StoreLink(beh, PHYSICS_CONSTRAINT, constraint, ent, other);
+    if (beh->GetOutputParameterCount())
+        beh->SetOutputParameterValue(0, &constraint, sizeof(constraint));
 
     beh->ActivateInput(0, FALSE);
     beh->ActivateOutput(0, TRUE);

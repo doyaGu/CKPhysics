@@ -82,7 +82,6 @@ inline CKGUID PhysicsConstraintGuid()
 }
 
 class CKPhysicsManager;
-class PhysicsVehicle;
 class PhysicsRayCar;
 
 struct PhysicsCollision
@@ -124,13 +123,6 @@ struct PhysicsSpringHash
 
 typedef XNHashTable<PhysicsSpringData, IVP_Actuator_Two_Point *, PhysicsSpringHash> PhysicsSpringTable;
 
-enum PhysicsLinkType
-{
-    PHYSICS_SPRING,
-    PHYSICS_MOTOR,
-    PHYSICS_CONSTRAINT
-};
-
 class CKPhysicsManager : public CKBaseManager
 {
     friend class PhysicsCollisionListener;
@@ -165,15 +157,10 @@ public:
     void SetPhysicsPrecision();
     void RestorePrecision();
     void DetachObject(CK3dEntity *entity);
-    void StoreLink(CKBehavior *beh, PhysicsLinkType type, IVP_Controller *controller, CK3dEntity *first,
-                   CK3dEntity *second);
-    IVP_Controller *GetController(int handle, PhysicsLinkType type);
+    IVP_Controller *GetController(CKBehavior *beh);
+    IVP_Controller *ReleaseController(CKBehavior *beh);
     void AddSpring(IVP_Actuator_Two_Point *spring, IVP_Template_Two_Point *tmpl);
-    void RegisterVehicle(PhysicsVehicle *vehicle);
-    void UnregisterVehicle(PhysicsVehicle *vehicle);
-    CKBOOL DestroyLink(CKBehavior *beh, PhysicsLinkType type);
     static CKERROR RetrieveLink(CKBehavior *beh, int setting);
-    void StopCars(CK_ID id);
     PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE);
 
     int CreatePhysicsObjectOnParameters(CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall,
@@ -215,6 +202,7 @@ public:
     IVP_SurfaceManager *GetSurfaceByName(const char *name, CKBOOL rebuild);
     void AddCollisionSurface(const char *name, IVP_SurfaceManager *surface, IVP_Compact_Surface *compact,
                              CKBOOL save, CKBOOL rebuild);
+    void ReleaseCollisionSurface(PhysicsCollisionSurface &entry);
     void DeleteCollisionSurfaces(CKBOOL rebuildOnly);
     void SaveCollisionSurfaces(CKStateChunk *chunk);
     CKERROR LoadCollisionSurfaces(CKStateChunk *chunk);

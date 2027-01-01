@@ -2,13 +2,14 @@
 #define PHYSICS_RAYCAR_H
 
 #include "CKPhysicsManager.h"
+#include "PhysicsCarSystem.h"
 #include "ivp_car_system.hxx"
 #include "ivp_controller_raycast_car.hxx"
 
-class PhysicsRayCar : public IVP_Controller_Raycast_Car
+class PhysicsRayCar : public IVP_Controller_Raycast_Car, public PhysicsCarListener
 {
 public:
-    PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System *car);
+    PhysicsRayCar(PhysicsVehicle *vehicle, IVP_Template_Car_System *car);
     virtual ~PhysicsRayCar();
 
     void update_body_countertorque();
