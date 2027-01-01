@@ -61,9 +61,6 @@ int PhysicsIsContact(const CKBehaviorContext &behcontext)
     CK3dEntity *ent = (CK3dEntity *)(beh->GetTarget());
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     PhysicsObject *object = man->GetPhysicsObject(ent);
     CKBOOL yes = object && object->m_Contacts.Size();
     if (yes)

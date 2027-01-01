@@ -590,6 +590,14 @@ static void CheckProperties()
     CKBehavior *get = Create(TestGetPhysicsProperties, First);
     check(Execute(set) == CKBR_OWNERERROR && Execute(get) == CKBR_OWNERERROR, "missing physics object");
     CKBehavior *shape = Create(TestPhysicalize, First);
+    int noMeshes = 0;
+    shape->SetLocalParameterValue(0, &noMeshes);
+    shape->GetInputParameter(10)->GetRealSource()->SetStringValue("Missing_Surface");
+    check(Execute(shape) == CKBR_OK, "physicalize failure returns normally");
+    CKAttributeType physics = Context->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+    check(!First->HasAttribute(physics), "failed body has no attribute");
+    int oneMesh = 1;
+    shape->SetLocalParameterValue(0, &oneMesh);
     shape->GetInputParameter(10)->GetRealSource()->SetStringValue("Group_Surface");
     Object(shape, 11, First->GetCurrentMesh());
     check(Execute(shape) == CKBR_OK, "group mesh");

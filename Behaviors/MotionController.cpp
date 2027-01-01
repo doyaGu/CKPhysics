@@ -79,8 +79,6 @@ int MotionController(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
     PhysicsObject *object = man->GetPhysicsObject(ent);
     if (!object)
         return CKBR_OK;

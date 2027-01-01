@@ -66,9 +66,6 @@ int BeamPhysicsObject(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     IVP_Real_Object *obj = man->GetBody(ent, TRUE);
     if (!obj)
         return CKBR_OWNERERROR;

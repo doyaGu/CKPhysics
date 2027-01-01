@@ -100,6 +100,8 @@ Run `physics_trace.exe <renderer> <plugin> --car-stop` with either DLL to check 
 
 An empty surface table produces no chunk. A nonempty table produces identifier `0x02B90B3D`, version 1 and a count of stored surfaces. Each stored entry contains its name and the compact IVP surface buffer. Runtime entries can leave the count at zero. Loading a duplicate name overwrites the table entry. Existing bodies continue to use the old geometry. Reset discards entries marked for rebuilding. Explicit deletion and scene clearing release only current entries.
 
+**Allocation ownership on failure.** A failed Physicalize retains its object record and material. The vehicle's missing-body-mesh path also retains the material allocated before that lookup. Win32 heap snapshots cover missing and empty meshes, including context shutdown. The 29 behavior entry points were checked against the reference DLL. They use the registered manager directly.
+
 **Known leak in the original and this reconstruction.** A displaced surface manager and its compact buffer remain allocated even when the old surface had no users. The Win32 host observed both allocations after context shutdown. Avoid repeated imports of the same name. Only delete a named surface once its bodies have been removed.
 
 ## Debug rendering
@@ -133,3 +135,8 @@ With `OFF`, the host checks callback order, controller returns, finite state, ac
 The replay used IVP `8d3b2f8ea686543773eda3947a7aa09e1747c6e6` and libx87 `d9a74afe1fa9fa4d82edb8625c4dadbc828ca9fc`. Windows x86 and x64, Linux x64 under WSL2, Linux ARM64 under QEMU and Android arm64-v8a under the emulator's native bridge matched every sampled word. Commit `0f5cdfb` also matched every sampled word on Windows 11 ARM64, macOS x86_64 on Intel and macOS arm64 on a virtual Apple M2 Pro. Each hosted runner verified the architecture of the executable and both plugins. Neither Mac used Rosetta. Game scripts and scoring were checked separately in the original Win32 host.
 
 At frame 11695 the first discrepancy on 64-bit builds was a one-ULP difference in the point-to-plane gap. [ivp_mindist_friction.cxx](ivp/ivp_intern/ivp_mindist_friction.cxx) follows the x87 evaluation order at RVA 0x37A0F through 0x37A6C. Both projections stay in registers through subtraction. Storing either projection too early changes the accumulated friction energy and the pressure at the right front wheel.
+## Source evidence
+
+The reference PE has no debug directory and no RTTI class-name records. The two unused vehicle slots retain their Win32 offsets. Their original declarations, and the original names and file boundaries of reconstructed private helpers, cannot be recovered from the available binary. The current names describe their observed use.
+
+NeMo2's VxMathCompiler.h must select CK2 API exports with CK_API. Selecting them with CK_PRIVATE_VERSION_VIRTOOLS marks API consumers as exporters on Windows and adds SDK class methods to the plugin export table. This correction belongs to the NeMo2 header. It does not change either physics implementation.

@@ -140,9 +140,6 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
         beh->ActivateInput(1, FALSE);
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     if (!man->m_Listener)
     {
         beh->ActivateOutput(0, TRUE);

@@ -221,6 +221,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             names.SetGroup(e);
             if (!body)
             {
+                IVP_Material_Simple *material = new IVP_Material_Simple(friction, elasticity);
                 CKMesh *mesh = e->GetCurrentMesh();
                 if (!mesh)
                 {
@@ -228,13 +229,11 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     return CKBR_OWNERERROR;
                 }
                 names.SetSurface(e);
-                IVP_Material_Simple *material = new IVP_Material_Simple(friction, elasticity);
                 body = man->CreatePhysicsObjectOnParameters(e, 1, &mesh, FALSE, 0, NULL, 0, names.m_Surface, &center,
                                                             FALSE, material, m_Mass, names.m_Group, FALSE, TRUE,
                                                             damping, rotation, inertia, FALSE);
                 if (!body)
                 {
-                    delete material;
                     man->RestorePrecision();
                     return CKBR_OWNERERROR;
                 }
@@ -273,7 +272,6 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                         VxVector(f, f, f), FALSE);
                     if (!wheels[wheel])
                     {
-                        delete material;
                         man->RestorePrecision();
                         return CKBR_OWNERERROR;
                     }

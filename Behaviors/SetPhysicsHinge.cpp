@@ -64,8 +64,6 @@ int SetPhysicsHinge(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 

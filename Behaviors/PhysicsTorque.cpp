@@ -65,9 +65,6 @@ int PhysicsTorque(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     int settings = 0;
     beh->GetLocalParameterValue(0, &settings);
 

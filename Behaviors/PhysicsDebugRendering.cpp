@@ -57,9 +57,6 @@ int PhysicsDebugRendering(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     man->m_Debug = 3;
     beh->GetInputParameterValue(SHOW, &man->m_Debug);
     man->m_DebugMaterial = CK_ID(-1);

@@ -61,8 +61,6 @@ int ConvertToPhantom(const CKBehaviorContext &behcontext)
         return CKBR_OK;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
     IVP_Real_Object *o = man->GetBody(ent, TRUE);
     if (!o)
         return CKBR_ACTIVATENEXTFRAME;

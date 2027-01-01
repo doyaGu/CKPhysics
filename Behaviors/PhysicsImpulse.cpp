@@ -74,9 +74,6 @@ int PhysicsImpulse(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     int settings = 0;
     beh->GetLocalParameterValue(0, &settings);
     VxVector position(0, 0, 0), direction(0, 0, 0);

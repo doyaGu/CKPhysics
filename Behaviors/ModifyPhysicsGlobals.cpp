@@ -61,9 +61,6 @@ int ModifyPhysicsGlobals(const CKBehaviorContext &behcontext)
     CKContext *context = behcontext.Context;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     VxVector gravity = VxVector(0, -9.81f, 0);
     beh->GetInputParameterValue(GRAVITY, &gravity);
 

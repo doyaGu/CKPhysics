@@ -147,7 +147,6 @@ int Physicalize(const CKBehaviorContext &behcontext)
                                               fixed, material, mass, group, startFrozen, enableCollision,
                                               linearDampening, rotation, VxVector(1, 1, 1), options & 4))
     {
-        delete material;
         context->OutputToConsoleEx("Can't Physicallize %s, try to use another topology", ent->GetName());
     }
 

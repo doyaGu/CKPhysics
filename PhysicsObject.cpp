@@ -77,10 +77,7 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                     if (convexes[i])
                     {
                         if (!AddConvexSurface(&builder, convexes[i], &po->m_WorldScale))
-                        {
-                            delete po;
                             return NULL;
-                        }
                         ++ledgeCount;
                     }
                 }
@@ -96,10 +93,7 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                     if (concaves[i])
                     {
                         if (!AddConcaveSurface(&builder, concaves[i], &po->m_WorldScale))
-                        {
-                            delete po;
                             return NULL;
-                        }
                         ++ledgeCount;
                     }
                 }
@@ -110,15 +104,8 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 IVP_Template_Surbuild_LedgeSoup options;
                 options.build_root_convex_hull = hull ? IVP_TRUE : IVP_FALSE;
                 IVP_Compact_Surface *compactSurface = builder.compile(&options);
-                if (compactSurface)
-                {
-                    po->m_SurfaceManager = new IVP_SurfaceManager_Polygon(compactSurface);
-                    if (po->m_SurfaceManager)
-                        AddCollisionSurface(collisionSurface, po->m_SurfaceManager, compactSurface, FALSE,
-                                            rebuildSurface);
-                    else
-                        ivp_free_aligned(compactSurface);
-                }
+                po->m_SurfaceManager = new IVP_SurfaceManager_Polygon(compactSurface);
+                AddCollisionSurface(collisionSurface, po->m_SurfaceManager, compactSurface, FALSE, rebuildSurface);
             }
             else
             {
@@ -127,10 +114,7 @@ PhysicsObject *CKPhysicsManager::CreatePhysicsObjectOnParameters(
         }
 
         if (!po->m_SurfaceManager)
-        {
-            delete po;
             return NULL;
-        }
 
         obj =
             CreatePhysicsPolygon(target->GetName(), mass, material, linearSpeedDampening, rotSpeedDampening, rotInertia,

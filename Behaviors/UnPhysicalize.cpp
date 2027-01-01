@@ -59,9 +59,6 @@ int UnPhysicalize(const CKBehaviorContext &behcontext)
         return CKBR_OWNERERROR;
 
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
-    if (!man)
-        return CKBR_GENERICERROR;
-
     CKBOOL silent = FALSE;
     beh->GetInputParameterValue(0, &silent);
     man->RemoveBody(ent, silent);
