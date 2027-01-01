@@ -1,0 +1,166 @@
+#include "PhysicsTest.h"
+#include "CKPhysicsManager.h"
+#include "ivp_surman_polygon.hxx"
+#include "ivp_compact_surface.hxx"
+#include "VxWindowFunctions.h"
+
+static const CKDWORD PhysicsIdentifier = 0x02B90B3D;
+
+static int SurfaceCount(CKBaseManager *manager)
+{
+    CKStateChunk *chunk = manager->SaveData(NULL);
+    if (!chunk)
+        return -1;
+    chunk->StartRead();
+    check(chunk->SeekIdentifier(PhysicsIdentifier) && chunk->ReadInt() == 1, "surface header");
+    int count = chunk->ReadInt();
+    DeleteCKStateChunk(chunk);
+    return count;
+}
+
+static void Physicalize(CKContext *context, CK3dEntity *entity, CKBOOL rebuild)
+{
+    CKBehavior *beh = block(context, entity, CKGUID(0x210657D4, 0x52BE1084));
+    int options = rebuild ? 14 : 10;
+    beh->SetLocalParameterValue(2, &options);
+    beh->GetInputParameter(10)->GetRealSource()->SetStringValue("Box_Surface");
+    CK_ID mesh = entity->GetCurrentMesh()->GetID();
+    beh->GetInputParameter(11)->GetRealSource()->SetValue(&mesh);
+    CKBehaviorContext c;
+    memset(&c, 0, sizeof(c));
+    c.Behavior = beh;
+    c.Context = context;
+    c.TimeManager = context->GetTimeManager();
+    c.ParameterManager = context->GetParameterManager();
+    beh->ActivateInput(0, TRUE);
+    check(beh->GetFunction()(c) == CKBR_OK, "physicalize");
+}
+
+static void CheckStoredSurface(CKBaseManager *manager, CKParameterOut *attribute)
+{
+    PhysicsObject *object = NULL;
+    attribute->GetValue(&object);
+    check(object && object->m_SurfaceManager, "object surface");
+    IVP_SurfaceManager_Polygon *polygon = (IVP_SurfaceManager_Polygon *)object->m_SurfaceManager;
+    const IVP_Compact_Surface *surface = polygon->get_compact_surface();
+    check(surface && surface->get_size() > 0, "compact surface");
+
+    char name[] = "Box_Surface";
+    CKStateChunk *chunk = CreateCKStateChunk(0, NULL);
+    chunk->StartWrite();
+    chunk->WriteIdentifier(PhysicsIdentifier);
+    chunk->WriteInt(1);
+    chunk->WriteInt(1);
+    chunk->WriteString(name);
+    chunk->WriteBuffer(surface->get_size(), (void *)surface);
+    chunk->CloseChunk();
+    check(manager->LoadData(chunk, NULL) == CK_OK, "import surface");
+    DeleteCKStateChunk(chunk);
+
+    chunk = manager->SaveData(NULL);
+    check(chunk != NULL, "save surface");
+    chunk->StartRead();
+    check(chunk->SeekIdentifier(PhysicsIdentifier) && chunk->ReadInt() == 1 && chunk->ReadInt() == 1, "saved count");
+    char *key = NULL;
+    chunk->ReadString(&key);
+    check(key && !strcmp(name, key), "saved name");
+    CKDeletePointer(key);
+    void *copy = NULL;
+    int size = chunk->ReadBuffer(&copy);
+    check(polygon == object->m_SurfaceManager && polygon->get_compact_surface() == surface, "live surface");
+    check(size == surface->get_size() && copy && !memcmp(copy, surface, size), "saved bytes");
+    CKDeletePointer(copy);
+    DeleteCKStateChunk(chunk);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3)
+        return 1;
+    check(CKStartUp() == CK_OK, "startup");
+    for (int i = 1; i <= 2; ++i)
+        check(CKGetPluginManager()->RegisterPlugin(argv[i]) == CK_OK, argv[i]);
+
+    CKContext *context = NULL;
+    check(CKCreateContext(&context, NULL, 0, 0) == CK_OK && context, "context");
+    CKBaseManager *manager = context->GetManagerByGuid(CKGUID(0x02B90B3D, 0x518D34DF));
+    check(manager && manager->GetValidFunctionsMask() == 0x008201E5, "callbacks");
+    CKPhysicsManager *physics = (CKPhysicsManager *)manager;
+#if defined(_M_IX86)
+    const char *base = (const char *)physics;
+    check((const char *)&physics->m_Listener - base == 0x28 &&
+          (const char *)&physics->m_CollisionSurfaces - base == 0x38 &&
+          (const char *)&physics->m_Environment - base == 0x50 &&
+          (const char *)&physics->m_FixedObject - base == 0x68 &&
+          (const char *)&physics->m_Parameters - base == 0x9c &&
+          (const char *)&physics->m_FPUControlWord - base == 0xb4 &&
+          (const char *)&physics->m_Links - base == 0xc8, "manager layout");
+#endif
+    check(!physics->m_Environment && !physics->m_Listener, "deferred world");
+    check(physics->m_PhysicsTimeFactor == .001f && physics->m_CollectDebug &&
+          !physics->m_Debug && physics->m_DebugMaterial == CK_ID(-1), "initial state");
+    CKAttributeManager *am = context->GetAttributeManager();
+    CKAttributeType type = am->GetAttributeTypeByName("Physics Object");
+    CKAttributeType ray = am->GetAttributeTypeByName("Physics Raycast Car Material");
+    check(type >= 0 && ray >= 0 && (am->GetAttributeFlags(type) & ~CK_ATTRIBUT_USER) == 76 &&
+          am->GetAttributeFlags(ray) == CK_ATTRIBUT_SYSTEM, "attributes");
+    check(physics->m_ObjectType == type && physics->m_RayMaterial == ray, "attribute indices");
+    check(!strcmp(am->GetAttributeCategory(type), "Physics Manager"), "category");
+    check(manager->LoadData(NULL, NULL) == CKERR_INVALIDPARAMETER, "null chunk");
+    CKStateChunk *future = CreateCKStateChunk(0, NULL);
+    future->StartWrite();
+    future->WriteIdentifier(PhysicsIdentifier);
+    future->WriteInt(2);
+    future->WriteInt(1);
+    future->CloseChunk();
+    check(manager->LoadData(future, NULL) == CK_OK, "skip future version");
+    DeleteCKStateChunk(future);
+    check(SurfaceCount(manager) == -1, "empty cache");
+    manager->OnCKPlay();
+
+    char name[] = "Box";
+    CK3dEntity *entity = box(context, name, 1, 2, 3);
+    Physicalize(context, entity, FALSE);
+    check(entity->GetAttributeParameter(type) != NULL, "body");
+    check((entity->GetMoveableFlags() & VX_MOVEABLE_DONTUPDATEFROMPARENT) != 0, "parent transform");
+    check(physics->m_Environment && physics->m_Listener && physics->m_FixedObject.m_RealObject, "world");
+    check(SurfaceCount(manager) == 0, "runtime surface");
+    context->GetTimeManager()->SetLastDeltaTime(300);
+    float previous = physics->m_DeltaTime;
+    manager->PreProcess();
+    check(physics->m_DeltaTime == (200 + previous * 3) * .25f, "frame cap and smoothing");
+    check(VxGetFPUControlWord() == physics->m_FPUControlWord, "restore precision");
+    CK_ID id = entity->GetID();
+    manager->SequenceToBeDeleted(&id, 1);
+    check(entity->GetAttributeParameter(type) != NULL, "unmarked object");
+
+    CKParameterLocal *handle = context->CreateCKParameterLocal("Spring", CKGUID(0x51DE00D5, 0x2FD06A67));
+    int value = 71;
+    handle->SetValue(&value);
+    manager->OnCKPostReset();
+    check(!physics->m_Environment && !physics->m_Listener, "reset world");
+    handle->GetValue(&value);
+    check(value == 0, "reset handle");
+    check(entity->GetAttributeParameter(type) == NULL, "reset body");
+    check(!(entity->GetMoveableFlags() & VX_MOVEABLE_DONTUPDATEFROMPARENT), "release transform");
+    check(SurfaceCount(manager) == 0, "cache across reset");
+
+    manager->OnCKPlay();
+    Physicalize(context, entity, TRUE);
+    manager->OnCKPostReset();
+    check(SurfaceCount(manager) == -1, "rebuild on reset");
+
+    manager->OnCKPlay();
+    Physicalize(context, entity, FALSE);
+    CheckStoredSurface(manager, entity->GetAttributeParameter(type));
+    context->DestroyObject(entity);
+    check(am->GetGlobalAttributeListPtr(type).Size() == 0, "remove body");
+    manager->OnCKPostReset();
+    check(SurfaceCount(manager) == 1, "persistent cache");
+    manager->PostClearAll();
+    check(SurfaceCount(manager) == -1, "clear cache");
+
+    CKCloseContext(context);
+    CKShutdown();
+    return 0;
+}

@@ -22,32 +22,20 @@
 #include <float.h>
 #include <math.h>
 
-int CKPhysicsManager::GetPhysicsObjectCount() const
-{
-    return m_PhysicsObjects.Size();
-}
-
-PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity, CKBOOL warn)
+PhysicsObject *CKPhysicsManager::GetPhysicsObject(CK3dEntity *entity, CKBOOL warn, CKBOOL world)
 {
     if (!entity)
+        return world ? &m_FixedObject : NULL;
+
+    CKParameterOut *parameter = entity->GetAttributeParameter(m_ObjectType);
+    if (!parameter)
+    {
+        if (warn)
+            m_Context->OutputToConsoleEx("You must Physicallize %s ...", entity->GetName());
         return NULL;
-    PhysicsObjectTable::Iterator it = m_PhysicsObjects.Find(entity->GetID());
-    if (it != m_PhysicsObjects.End())
-        return *it;
-    if (warn)
-        m_Context->OutputToConsoleEx("You must Physicallize %s ...", entity->GetName());
-    return NULL;
-}
-
-void CKPhysicsManager::RemovePhysicsObject(CK3dEntity *entity)
-{
-    if (!entity)
-        return;
-
-    const CK_ID owner = entity->GetID();
-    delete GetPhysicsObject(entity);
-    m_PhysicsObjects.Remove(owner);
-    DeleteMaterial(owner);
+    }
+    PhysicsObject **object = (PhysicsObject **)parameter->GetWriteDataPtr();
+    return object ? *object : NULL;
 }
 
 int CKPhysicsManager::CreatePhysicsObjectOnParameters(
@@ -56,7 +44,7 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
     float mass, CKSTRING collisionGroup, CKBOOL startFrozen, CKBOOL enableCollision, float linearSpeedDampening,
     const VxVector &rotSpeedDampening, const VxVector &rotInertia, CKBOOL rebuildSurface)
 {
-    if (!target || !m_Environment || convexCount < 0 || (convexCount && !convexes) || (concaveCount && !concaves))
+    if (!target || convexCount < 0 || (convexCount && !convexes) || (concaveCount && !concaves))
         return CKERR_INVALIDPARAMETER;
     if (GetPhysicsObject(target))
         return CKERR_ALREADYPRESENT;
@@ -73,7 +61,7 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
     IVP_SurfaceManager *surman = NULL;
     if (useBall || !collisionSurface || !*collisionSurface)
     {
-        if (!collisionSurface || !*collisionSurface)
+        if (!useBall)
             enableCollision = FALSE;
         obj =
             CreatePhysicsBall(target->GetName(), mass, ballRadius, material, linearSpeedDampening, rotSpeedDampening,
@@ -93,7 +81,9 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 {
                     if (convexes[i])
                     {
-                        ledgeCount += AddConvexSurface(&builder, convexes[i], &scale);
+                        if (!AddConvexSurface(&builder, convexes[i], &scale))
+                            return CKERR_INVALIDPARAMETER;
+                        ++ledgeCount;
                     }
                 }
             }
@@ -107,7 +97,8 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 {
                     if (concaves[i])
                     {
-                        AddConcaveSurface(&builder, concaves[i], &scale);
+                        if (!AddConcaveSurface(&builder, concaves[i], &scale))
+                            return CKERR_INVALIDPARAMETER;
                         ++ledgeCount;
                     }
                 }
@@ -122,14 +113,14 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
                 {
                     surman = new IVP_SurfaceManager_Polygon(compactSurface);
                     if (surman)
-                        AddCollisionSurface(collisionSurface, surman, compactSurface, rebuildSurface);
+                        AddCollisionSurface(collisionSurface, surman, compactSurface, FALSE, rebuildSurface);
                     else
                         ivp_free_aligned(compactSurface);
                 }
             }
             else
             {
-                m_Context->OutputToConsoleEx("Error: incorrect mesh for %s !\n", target->GetName());
+                m_Context->OutputToConsoleEx("Error: no mesh for %s !\n", target->GetName());
             }
         }
 
@@ -147,16 +138,21 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
         return CKERR_INVALIDPARAMETER;
     }
 
-    obj->client_data = target;
-
     PhysicsObject *po = new PhysicsObject;
     po->m_SurfaceManager = surman;
     po->m_RealObject = obj;
     po->m_Material = material;
     po->m_WorldScale = scale;
-    m_PhysicsObjects.Insert(target->GetID(), po);
-    OwnMaterial(target, material);
-    TrackObject(target, surman ? 0.0f : ballRadius);
+    target->SetAttribute(m_ObjectType);
+    obj->client_data = target;
+    CKParameterOut *parameter = target->GetAttributeParameter(m_ObjectType);
+    if (!parameter || parameter->SetValue(&po, sizeof(po)) != CK_OK)
+    {
+        obj->delete_silently();
+        delete po;
+        target->RemoveAttribute(m_ObjectType);
+        return CKERR_INVALIDPARAMETER;
+    }
     return CK_OK;
 }
 
@@ -166,6 +162,7 @@ IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float b
                                               CKBOOL fixed, CKSTRING collisionGroup, CKBOOL enableCollision,
                                               VxVector *shiftMassCenter)
 {
+    SetPhysicsPrecision();
     IVP_Template_Real_Object objectTemplate;
     IVP_U_Point position;
     IVP_U_Quat quaternion;
@@ -186,7 +183,7 @@ IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float b
     for (int i = 0; i < 3; ++i)
         objectTemplate.rot_inertia.k[i] = (math.Load(inertia) * objectTemplate.rot_inertia.k[i] * bodyMass).ToFloat();
 
-    IVP_Ball *ball = m_Environment->create_ball(&ballTemplate, &objectTemplate, &quaternion, &position);
+    IVP_Ball *ball = GetEnvironment()->create_ball(&ballTemplate, &objectTemplate, &quaternion, &position);
     if (ball)
     {
         if (!startFrozen)
@@ -195,6 +192,7 @@ IVP_Ball *CKPhysicsManager::CreatePhysicsBall(CKSTRING name, float mass, float b
             ball->enable_collision_detection();
     }
 
+    RestorePrecision();
     return ball;
 }
 
@@ -204,6 +202,7 @@ IVP_Polygon *CKPhysicsManager::CreatePhysicsPolygon(CKSTRING name, float mass, I
                                                     CKBOOL fixed, CKSTRING collisionGroup, CKBOOL enableCollision,
                                                     IVP_SurfaceManager *surman, VxVector *shiftMassCenter)
 {
+    SetPhysicsPrecision();
     IVP_Template_Real_Object objectTemplate;
     IVP_U_Point position;
     IVP_U_Quat quaternion;
@@ -221,7 +220,7 @@ IVP_Polygon *CKPhysicsManager::CreatePhysicsPolygon(CKSTRING name, float mass, I
         objectTemplate.rot_inertia.k[i] =
             (math.Load(inertia.k[i]) * objectTemplate.rot_inertia.k[i] * bodyMass).ToFloat();
 
-    IVP_Polygon *polygon = m_Environment->create_polygon(surman, &objectTemplate, &quaternion, &position);
+    IVP_Polygon *polygon = GetEnvironment()->create_polygon(surman, &objectTemplate, &quaternion, &position);
     if (polygon)
     {
         if (!startFrozen)
@@ -230,6 +229,7 @@ IVP_Polygon *CKPhysicsManager::CreatePhysicsPolygon(CKSTRING name, float mass, I
             polygon->enable_collision_detection();
     }
 
+    RestorePrecision();
     return polygon;
 }
 
@@ -265,7 +265,7 @@ void CKPhysicsManager::FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_P
         templ->mass_center_override = massCenterMatrix;
     }
 
-    VxMatrix mat = target->GetWorldMatrix();
+    VxMatrix mat = target ? target->GetWorldMatrix() : VxMatrix::Identity();
 
     position->k[0] = mat[3][0];
     position->k[1] = mat[3][1];
@@ -273,11 +273,12 @@ void CKPhysicsManager::FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_P
     *quaternion = PhysicsOrientation(mat);
 }
 
-int CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *convex, VxVector *scale)
+CKBOOL CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *convex, VxVector *scale)
 {
     if (!builder)
-        return 0;
+        return FALSE;
 
+    SetPhysicsPrecision();
     VxVector s = (scale) ? *scale : VxVector(1.0f, 1.0f, 1.0f);
 
     const int vertexCount = convex->GetVertexCount();
@@ -322,22 +323,19 @@ int CKPhysicsManager::AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, C
     delete[] vertices;
 
     IVP_Compact_Ledge *ledge = IVP_SurfaceBuilder_Pointsoup::convert_pointsoup_to_compact_ledge(&points);
-    int ret = 0;
     if (ledge)
-    {
         builder->insert_ledge(ledge);
-        ret = 1;
-    }
-
+    RestorePrecision();
     delete[] pts;
-    return ret;
+    return ledge != NULL;
 }
 
-void CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *concave, VxVector *scale)
+CKBOOL CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *concave, VxVector *scale)
 {
     if (!builder)
-        return;
+        return FALSE;
 
+    SetPhysicsPrecision();
     VxVector s = (scale) ? *scale : VxVector(1.0f, 1.0f, 1.0f);
 
     VxVector vertex1, vertex2, vertex3;
@@ -368,34 +366,28 @@ void CKPhysicsManager::AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder,
         point3.set(t3.x, t3.y, t3.z);
 
         IVP_Compact_Ledge *ledge = IVP_SurfaceBuilder_Pointsoup::convert_pointsoup_to_compact_ledge(&points);
-        if (ledge)
+        if (!ledge)
         {
-            builder->insert_ledge(ledge);
-            MaterialTable::Iterator index = materials.Find(concave->GetFaceMaterial(i));
-            if (index != materials.End())
-                ledge->set_client_data(*index);
+            RestorePrecision();
+            return FALSE;
         }
+        builder->insert_ledge(ledge);
+        MaterialTable::Iterator index = materials.Find(concave->GetFaceMaterial(i));
+        if (index != materials.End())
+            ledge->set_client_data(*index);
     }
+    RestorePrecision();
+    return TRUE;
 }
 
-void CKPhysicsManager::UpdateObjectWorldMatrix(IVP_Real_Object *obj)
+void CKPhysicsManager::UpdateObjectWorldMatrix(CK3dEntity *ent)
 {
-    if (!obj)
+    PhysicsObject *object = GetPhysicsObject(ent);
+    if (!object || !object->m_RealObject)
         return;
-
-    CK3dEntity *ent = (CK3dEntity *)obj->client_data;
-    if (!ent)
-        return;
-
-    VxVector scale(1.0f, 1.0f, 1.0f);
-    PhysicsObject *physicsObject = GetPhysicsObject(ent);
-    if (physicsObject && physicsObject->m_RealObject == obj)
-        scale = physicsObject->m_WorldScale;
-    else
-        ent->GetScale(&scale, FALSE);
 
     IVP_U_Matrix mat;
-    obj->get_m_world_f_object_AT(&mat);
+    object->m_RealObject->get_m_world_f_object_AT(&mat);
 
     VxMatrix m;
 
@@ -413,5 +405,5 @@ void CKPhysicsManager::UpdateObjectWorldMatrix(IVP_Real_Object *obj)
     m[3][3] = 1.0f;
 
     ent->SetWorldMatrix(m);
-    ent->SetScale(&scale, FALSE, TRUE);
+    ent->SetScale(&object->m_WorldScale, FALSE, TRUE);
 }

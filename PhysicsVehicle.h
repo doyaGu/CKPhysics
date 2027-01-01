@@ -17,15 +17,8 @@ public:
             m_Wheels[i] = NULL;
         m_Analog = m_Raycast = m_Ackerman = m_Manual = FALSE;
     }
-    ~PhysicsVehicle() { delete m_CarSystem; }
-    void Reset()
-    {
-        delete m_CarSystem;
-        m_CarSystem = NULL;
-        m_Chassis = NULL;
-        for (int i = 0; i < 4; ++i)
-            m_Wheels[i] = NULL;
-    }
+    ~PhysicsVehicle() { Reset(); }
+    void Reset();
     int Execute(const CKBehaviorContext &behcontext);
     void Update(const CKBehaviorContext &behcontext);
 

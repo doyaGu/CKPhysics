@@ -9,31 +9,36 @@
 
 void CKPhysicsManager::StopCars(CK_ID id)
 {
-    for (PhysicsVehicleTable::Iterator it = m_Cars.Begin(); it != m_Cars.End();)
+    for (int i = m_Vehicles.Size() - 1; i >= 0; --i)
     {
-        PhysicsVehicle *car = *it;
-        if (it.GetKey() == id)
-        {
-            delete car;
-            it = m_Cars.Remove(it);
-            continue;
-        }
-        CK3dEntity *body = car->m_Chassis ? (CK3dEntity *)car->m_Chassis->client_data : NULL;
-        bool stop = !id || (body && body->GetID() == id);
-        for (int i = 0; i < 4; ++i)
-            if (car->m_Wheels[i] && car->m_Wheels[i]->GetID() == id)
-                stop = true;
+        PhysicsVehicle *car = m_Vehicles[i];
+        CK3dEntity *body = (CK3dEntity *)car->m_Chassis->client_data;
+        CKBOOL stop = !id || (body && body->GetID() == id);
+        for (int j = 0; j < 4; ++j)
+            if (car->m_Wheels[j] && car->m_Wheels[j]->GetID() == id)
+                stop = TRUE;
         if (stop)
             car->Reset();
-        ++it;
     }
 }
 
-void CKPhysicsManager::DeleteCars()
+void PhysicsVehicle::Reset()
 {
-    for (PhysicsVehicleTable::Iterator it = m_Cars.Begin(); it != m_Cars.End(); ++it)
-        delete *it;
-    m_Cars.Clear();
+    if (m_CarSystem)
+    {
+        XArray<PhysicsVehicle *> &cars = m_PhysicsManager->m_Vehicles;
+        for (int i = 0; i < cars.Size(); ++i)
+            if (cars[i] == this)
+            {
+                cars.RemoveAt(i);
+                break;
+            }
+        delete m_CarSystem;
+        m_CarSystem = NULL;
+    }
+    m_Chassis = NULL;
+    for (int i = 0; i < 4; ++i)
+        m_Wheels[i] = NULL;
 }
 
 // CK parameter columns can contain vectors as well as scalars.
@@ -110,7 +115,6 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 
@@ -200,9 +204,13 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
             sprintf(group, "%u", (unsigned int)e->GetID());
             XArray<CK3dEntity *> built;
 
+            man->SetPhysicsPrecision();
             t.car_body = BuildCarPart(man, chassis, axles, group, built, e, -1, 0, FALSE);
             if (!t.car_body)
+            {
+                man->RestorePrecision();
                 return CKBR_OWNERERROR;
+            }
             m_Chassis = t.car_body;
             t.body_counter_torque_factor = ReadCarValue(chassis, 0, 7, .03f);
             t.fast_turn_factor = 1.0f;
@@ -258,6 +266,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
                     man->RemoveBody(built[n]);
                 return CKBR_GENERICERROR;
             }
+            man->m_Vehicles.PushBack(this);
             beh->ActivateOutput(0, TRUE);
         }
     }
@@ -265,6 +274,7 @@ int PhysicsVehicle::Execute(const CKBehaviorContext &behcontext)
         return CKBR_OK;
     Update(behcontext);
     m_Chassis->ensure_in_simulation();
+    man->RestorePrecision();
     return CKBR_ACTIVATENEXTFRAME;
 }
 
@@ -474,6 +484,4 @@ void PhysicsVehicle::Update(const CKBehaviorContext &behcontext)
     beh->SetOutputParameterValue(2, &rpm);
     for (int i = 2; i < beh->GetInputCount(); ++i)
         beh->ActivateInput(i, FALSE);
-    if (m_Raycast)
-        m_CarSystem->update_wheel_positions();
 }

@@ -145,7 +145,7 @@ int ConvertToBuoyancy(const CKBehaviorContext &behcontext)
     plane.calc_hesse(&x, &y, &z);
     plane.normize();
     IVP_Liquid_Surface_Descriptor_Simple *surface = new IVP_Liquid_Surface_Descriptor_Simple(&plane, &flow);
-    man->m_LiquidSurfaces.add(surface);
+    man->m_LiquidSurfaces.PushBack(surface);
     IVP_Template_Buoyancy t;
     t.medium_density = density;
     t.pressure_damp_factor = pressureFactor;

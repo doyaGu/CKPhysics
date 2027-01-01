@@ -22,7 +22,7 @@ For a Virtools 2.1 host use the original Win32 SDK and a separate build director
 
 ```powershell
 cmake -S Source/BuildingBlocks/Physics/tests/retail-host -B build/physics-vt21 -G "Visual Studio 17 2022" -A Win32 "-DSDK=C:/path/to/Virtools-SDK-2.1"
-cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog physics_behaviors --parallel 1
+cmake --build build/physics-vt21 --config Release --target Physics physics_trace physics_catalog physics_manager physics_behaviors --parallel 1
 ```
 
 Use `-DNEMO_X87=SOFT` or `-DNEMO_X87=OFF` for both the NeMo2 and Win32 SDK builds. `AUTO` leaves each library's settings in effect. The vehicle tests check acceleration, steering, automatic shifting, contact and settling in both modes. The collision tests check the pair, contact point, normal and impact. With emulation enabled the tests also compare the complete output against the original DLL.
@@ -37,6 +37,8 @@ Run the Win32 test executables beside compatible CK2, VxMath and CKZlib librarie
 
 ```powershell
 .\physics_catalog.exe $reference
+.\physics_manager.exe $renderer $reference
+.\physics_manager.exe $renderer $candidate
 .\physics_trace.exe $renderer $reference --car > original-car.trace
 .\physics_trace.exe $renderer $candidate --car > rebuilt-car.trace
 python $tests/compare.py original-car.trace rebuilt-car.trace
@@ -58,7 +60,7 @@ Here `$renderer` is CK2_3D.dll and `$tests` is this module's tests directory. Us
 
 The 120-frame ground case lets the car leave the mesh. The extended case keeps it on the surface and exercises the vehicle exception in [friction energy removal](ivp/ivp_intern/ivp_friction.cxx) and rounding in the [force actuator](ivp/ivp_controller/ivp_actuator.cxx). For manual comparison keep `car-contact` in the reference filename so that `compare.py` requires all 1,200 frames.
 
-The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace` and `physics_behaviors` and run `ctest --test-dir <build> -C Release -R "^physics_" --output-on-failure`. Select both dynamic modules with `"-DNEMO_MODULES=Physics;physics_RT"` to additionally check independent gravity and reset. All five car cases run by default with the other trace tests. With x87 emulation enabled, trace comparisons require exact bits without any frame offset.
+The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace`, `physics_manager` and `physics_behaviors` and run `ctest --test-dir <build> -C Release -R "^physics_" --output-on-failure`. Select both dynamic modules with `"-DNEMO_MODULES=Physics;physics_RT"` to additionally check independent gravity and reset. All five car cases run by default with the other trace tests. With x87 emulation enabled, trace comparisons require exact bits without any frame offset.
 
 ### Building block behavior
 
@@ -71,6 +73,12 @@ The 2.1 two-point ball joint returns a null handle. A single-object collision qu
 Use the CMake target for the NeMo2 Win32 host. A separately built x86 test harness exited before the first frame with frame pointer omission enabled. It passed with the project's `/Oy-` setting. The cause has not been isolated.
 
 The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. The x64 static library was compiled separately. Platform coverage for the full race is documented below. Catalog equality covers the fields emitted by PhysicsCatalogTest. The original manager's complete binary layout, contact filtering, controller callbacks, debug rendering, scene loading and other platforms still require verification.
+
+### Physics Manager
+
+[PhysicsManagerTest.cpp](tests/PhysicsManagerTest.cpp) runs against either DLL. It checks the manager callbacks, the two attributes, deferred world creation, the frame time limit and smoothing, precision restoration, body removal, parameter reset and surface chunks. The Win32 build checks the 0xE0-byte manager and the 0x34-byte Physics Object record. The manager uses the entity's attribute parameter to find its record. The fixed body supplies the world anchor.
+
+An empty surface table produces no chunk. A nonempty table produces identifier `0x02B90B3D`, version 1 and a count of stored surfaces. Each stored entry contains its name and the compact IVP surface buffer. Runtime entries can leave the count at zero. When loading replaces an entry, existing bodies can still refer to its old geometry until the world is destroyed. Reset discards surfaces marked for rebuilding. Clearing the scene discards all surfaces.
 
 ## Demolition Champions replay
 

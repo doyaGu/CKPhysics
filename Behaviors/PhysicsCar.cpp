@@ -110,26 +110,22 @@ CKERROR PhysicsCarCallBack(const CKBehaviorContext &behcontext)
     if (!man)
         return CK_OK;
 
-    CK_ID id = beh->GetID();
-    PhysicsVehicleTable::Iterator it = man->m_Cars.Find(id);
-    PhysicsVehicle *car = it == man->m_Cars.End() ? NULL : *it;
+    PhysicsVehicle *car = NULL;
     switch (behcontext.CallbackMessage)
     {
     case CKM_BEHAVIORATTACH:
     case CKM_BEHAVIORLOAD:
-        if (!car)
-        {
-            car = new PhysicsVehicle;
-            man->m_Cars.Insert(id, car);
-        }
+        car = new PhysicsVehicle;
         beh->SetLocalParameterValue(0, &car, sizeof(car));
         return CK_OK;
     case CKM_BEHAVIORDETACH:
-        man->StopCars(id);
+        beh->GetLocalParameterValue(0, &car);
+        delete car;
         car = NULL;
         beh->SetLocalParameterValue(0, &car, sizeof(car));
         return CK_OK;
     case CKM_BEHAVIORRESET:
+        beh->GetLocalParameterValue(0, &car);
         if (car)
             car->Reset();
         return CK_OK;

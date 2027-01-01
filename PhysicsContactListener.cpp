@@ -21,17 +21,17 @@ void PhysicsCollisionListener::event_post_collision(IVP_Event_Collision *e)
     if (dot < 0.0f)
         v = -v;
     PhysicsHit h = {a, b, n, v, PhysicsVector(s->contact_point_ws), dot.Absolute().ToFloat()};
-    CKDWORD tick = m_Manager->m_TimeManager->GetMainTickCount();
+    CKDWORD tick = ((CK3dEntity *)s->objects[0]->client_data)->GetCKContext()->GetTimeManager()->GetMainTickCount();
     for (int i = 0; i < 2; ++i)
     {
         CK3dEntity *entity = (CK3dEntity *)s->objects[i]->client_data;
         PhysicsObject *object = m_Manager->GetPhysicsObject(entity);
         if (!object)
             continue;
-        if (object->m_CollisionTick != tick || !hits.Size())
+        if (object->m_LastTick != tick || !hits.Size())
         {
             object->m_Collisions.Clear();
-            object->m_CollisionTick = tick;
+            object->m_LastTick = tick;
         }
         object->m_Collisions.PushBack(hits.Size());
     }

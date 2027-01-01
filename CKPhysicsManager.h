@@ -7,7 +7,8 @@
 #include "CKAttributeManager.h"
 #include "CKContext.h"
 #include "XNHashTable.h"
-#include "XClassArray.h"
+#include "XArray.h"
+#include "XList.h"
 #include "VxTimeProfiler.h"
 
 #include "ivu_types.hxx"
@@ -31,7 +32,6 @@
 
 #include "ivp_listener_collision.hxx"
 
-#include "XArray.h"
 #define VIRTOOLS_GUID CKGUID(0x56495254, 0x4f4f4c53)
 #define PHYSICS_MANAGER_GUID CKGUID(0x02b90b3d, 0x518d34df)
 
@@ -39,31 +39,23 @@ class PhysicsCollisionSurface
 {
 public:
     PhysicsCollisionSurface(IVP_SurfaceManager *surfaceManager = NULL, IVP_Compact_Surface *compactSurface = NULL)
-        : m_SurfaceManager(surfaceManager), m_CompactSurface(compactSurface), m_Rebuild(FALSE)
+        : m_SurfaceManager(surfaceManager), m_CompactSurface(compactSurface), m_Save(FALSE), m_Rebuild(FALSE)
     {
     }
 
     IVP_SurfaceManager *m_SurfaceManager;
     IVP_Compact_Surface *m_CompactSurface;
+    CKBOOL m_Save;
     CKBOOL m_Rebuild;
 };
 typedef XNHashTable<PhysicsCollisionSurface, XString> PhysicsCollisionSurfaceTable;
-
-class PhysicsMaterialOwner
-{
-public:
-    PhysicsMaterialOwner(CK_ID owner = 0, IVP_Material *material = NULL) : m_Owner(owner), m_Material(material) {}
-
-    CK_ID m_Owner;
-    IVP_Material *m_Material;
-};
 
 class PhysicsObject
 {
 public:
     PhysicsObject()
         : m_SurfaceManager(NULL), m_RealObject(NULL), m_Material(NULL), m_WorldScale(1.0f, 1.0f, 1.0f), m_Motion(NULL),
-          m_CollisionTick(CKDWORD(-1)), m_PhantomTick(CKDWORD(-1))
+          m_LastTick(CKDWORD(-1))
     {
     }
     IVP_SurfaceManager *m_SurfaceManager;
@@ -71,12 +63,11 @@ public:
     IVP_Material *m_Material;
     VxVector m_WorldScale;
     class IVP_Controller_Motion *m_Motion;
-    CKDWORD m_CollisionTick;
+    CKDWORD m_LastTick;
     XArray<int> m_Collisions;
-    CKDWORD m_PhantomTick;
-    XArray<CK_ID> m_Intruders;
+    XList<CK_ID> m_Intruders;
 };
-typedef XNHashTable<PhysicsObject *, CK_ID> PhysicsObjectTable;
+
 inline CKGUID PhysicsSpringGuid()
 {
     return CKGUID(0x51DE00D5, 0x2FD06A67);
@@ -115,6 +106,7 @@ struct PhysicsCollisionListener : IVP_Listener_Collision
     CKPhysicsManager *m_Manager;
     XArray<PhysicsHit> hits;
     XArray<PhysicsContactPair> contacts;
+    XArray<PhysicsCollisionSurface> m_ReplacedSurfaces;
     int FindContact(CK_ID a, CK_ID b) const;
     void event_post_collision(IVP_Event_Collision *);
     void event_friction_created(IVP_Event_Friction *);
@@ -133,14 +125,12 @@ struct PhysicsLink
     void *ptr;
     bool stiff;
     VxVector localA, localB;
+    CKBOOL debug;
     void Destroy();
 };
 class PhysicsVehicle;
-typedef XNHashTable<PhysicsVehicle *, CK_ID> PhysicsVehicleTable;
 
 typedef XNHashTable<PhysicsLink, int> PhysicsLinkTable;
-
-typedef XNHashTable<float, CK_ID> PhysicsSurfaceTable;
 
 class CKPhysicsManager : public CKBaseManager
 {
@@ -148,6 +138,8 @@ public:
     explicit CKPhysicsManager(CKContext *context);
     virtual ~CKPhysicsManager();
 
+    virtual CKStateChunk *SaveData(CKFile *file);
+    virtual CKERROR LoadData(CKStateChunk *chunk, CKFile *file);
     virtual CKERROR OnCKInit();
     virtual CKERROR OnCKEnd();
     virtual CKERROR OnCKPlay();
@@ -163,22 +155,20 @@ public:
                CKMANAGER_FUNC_OnCKPostReset | CKMANAGER_FUNC_OnPostRender;
     }
 
-    void EnsureEnvironment();
-    void RemoveBody(CK3dEntity *ent, CKBOOL silent = TRUE);
+    void RemoveBody(CK3dEntity *ent, CKBOOL silent = FALSE);
     void DeleteStoredSurface(const char *name);
-    void TrackObject(CK3dEntity *e, float radius);
+    void RegisterAttributes();
+    void DrawSprings(CKRenderContext *rc);
+    void DrawSurfaces(CKRenderContext *rc);
     static void OnPhysicsAttribute(CKAttributeType, CKBOOL, CKBeObject *, void *);
-    void ClearPhysicsState();
+    void SetPhysicsPrecision();
+    void RestorePrecision();
     void DetachObject(CK_ID id);
     void StoreLink(CKBehavior *beh, PhysicsLink &link);
     CKBOOL DestroyLink(CKBehavior *beh, PhysicsLinkType type);
     static CKERROR RetrieveLink(CKBehavior *beh, int setting);
     void StopCars(CK_ID id);
-    void DeleteCars();
-    int GetPhysicsObjectCount() const;
-    PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE);
-
-    void RemovePhysicsObject(CK3dEntity *entity);
+    PhysicsObject *GetPhysicsObject(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE);
 
     int CreatePhysicsObjectOnParameters(CK3dEntity *target, int convexCount, CKMesh **convexes, CKBOOL useBall,
                                         int concaveCount, CKMesh **concaves, float ballRadius,
@@ -208,8 +198,7 @@ public:
         return IVP_Controller_Factory::create_spring(m_Environment, tmpl);
     }
 
-    IVP_Environment *GetEnvironment() const { return m_Environment; }
-    void CreateEnvironment();
+    IVP_Environment *GetEnvironment();
     void DestroyEnvironment();
 
     IVP_Time GetSimulationTime() const;
@@ -224,15 +213,10 @@ public:
 
     IVP_SurfaceManager *GetSurfaceByName(const char *name, CKBOOL rebuild);
     void AddCollisionSurface(const char *name, IVP_SurfaceManager *surface, IVP_Compact_Surface *compact,
-                             CKBOOL rebuild);
-    void DeleteCollisionSurfaces();
-    void ClearCollisionSurfaces();
-
-    void OwnMaterial(CK3dEntity *owner, IVP_Material *material);
-    void DeleteMaterial(CK_ID owner);
-    void DeleteMaterials();
-
-    void ClearLiquidSurfaces();
+                             CKBOOL save, CKBOOL rebuild);
+    void DeleteCollisionSurfaces(CKBOOL rebuildOnly);
+    void SaveCollisionSurfaces(CKStateChunk *chunk);
+    CKERROR LoadCollisionSurfaces(CKStateChunk *chunk);
 
     static void FillTemplateInfo(IVP_Template_Real_Object *templ, IVP_U_Point *position, IVP_U_Quat *quaternion,
                                  CKSTRING name, float mass, IVP_Material *material, float linearSpeedDampening,
@@ -240,10 +224,10 @@ public:
                                  CKBOOL fixed, CKSTRING collisionGroup, IVP_U_Matrix *massCenterMatrix,
                                  VxVector *shiftMassCenter);
 
-    static int AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *convex, VxVector *scale);
-    static void AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *concave, VxVector *scale);
+    CKBOOL AddConvexSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *convex, VxVector *scale);
+    CKBOOL AddConcaveSurface(IVP_SurfaceBuilder_Ledge_Soup *builder, CKMesh *concave, VxVector *scale);
 
-    void UpdateObjectWorldMatrix(IVP_Real_Object *obj);
+    void UpdateObjectWorldMatrix(CK3dEntity *entity);
 
     static CKPhysicsManager *GetManager(CKContext *ctx)
     {
@@ -251,32 +235,33 @@ public:
     }
     IVP_Real_Object *GetBody(CK3dEntity *entity, CKBOOL warn = FALSE, CKBOOL world = FALSE)
     {
-        if (!entity && world && m_Environment)
-            return m_Environment->get_static_object();
-        PhysicsObject *p = GetPhysicsObject(entity, warn);
+        PhysicsObject *p = GetPhysicsObject(entity, warn, world);
         return p ? p->m_RealObject : NULL;
     }
 
-    IVP_U_Vector<PhysicsMaterialOwner> m_MaterialOwners;
-    IVP_U_Vector<IVP_Liquid_Surface_Descriptor_Simple> m_LiquidSurfaces;
-    IVP_Collision_Filter_Exclusive_Pair *m_CollisionFilterExclusivePair;
+    PhysicsCollisionListener *m_Listener;
+    XArray<IVP_Liquid_Surface_Descriptor_Simple *> m_LiquidSurfaces;
     PhysicsCollisionSurfaceTable m_CollisionSurfaces;
     IVP_Environment *m_Environment;
-    CKTimeManager *m_TimeManager;
     float m_DeltaTime;
     float m_PhysicsDeltaTime;
     float m_PhysicsTimeFactor;
-    PhysicsObjectTable m_PhysicsObjects;
+    CKAttributeType m_ObjectType;
+    CKAttributeType m_RayMaterial;
+    PhysicsObject m_FixedObject;
     XArray<CKParameter *> m_Parameters;
-    PhysicsCollisionListener m_Listener;
-    IVP_Environment *m_Observed;
-    PhysicsLinkTable m_Links;
-    PhysicsVehicleTable m_Cars;
-    int m_Serial, m_Debug;
-    bool m_CollectDebug;
+    XArray<PhysicsVehicle *> m_Vehicles;
+    CKWORD m_FPUControlWord;
+    CKBOOL m_CollectDebug;
+    int m_Debug;
+    CKMaterial *m_DefaultMaterial;
     CK_ID m_DebugMaterial;
-    CKAttributeType m_ObjectType, m_RayMaterial;
-    PhysicsSurfaceTable m_Surfaces;
+    PhysicsLinkTable m_Links;
 };
+
+#if defined(_M_IX86)
+typedef char PhysicsObjectSize[sizeof(PhysicsObject) == 0x34 ? 1 : -1];
+typedef char PhysicsManagerSize[sizeof(CKPhysicsManager) == 0xe0 ? 1 : -1];
+#endif
 
 #endif

@@ -85,7 +85,6 @@ int SetPhysicsConstraint(const CKBehaviorContext &behcontext)
     CKPhysicsManager *man = CKPhysicsManager::GetManager(context);
     if (!man)
         return CKBR_GENERICERROR;
-    man->EnsureEnvironment();
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
 

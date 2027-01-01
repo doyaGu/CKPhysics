@@ -67,7 +67,7 @@ int PhysicsIsContact(const CKBehaviorContext &behcontext)
     IVP_Real_Object *o = man->GetBody(ent);
 
     CK3dEntity *other = (CK3dEntity *)beh->GetInputParameterObject(OBJECT2);
-    bool yes = o && man->m_Listener.FindContact(ent->GetID(), other ? other->GetID() : 0) >= 0;
+    bool yes = o && man->m_Listener && man->m_Listener->FindContact(ent->GetID(), other ? other->GetID() : 0) >= 0;
 
     beh->ActivateOutput(yes ? 0 : 1, TRUE);
     return CKBR_OK;

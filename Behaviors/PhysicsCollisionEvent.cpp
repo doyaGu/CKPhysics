@@ -131,6 +131,12 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
     if (!man)
         return CKBR_GENERICERROR;
 
+    if (!man->m_Listener)
+    {
+        beh->ActivateOutput(0, TRUE);
+        return CKBR_OK;
+    }
+
     float minShock = 1.0f;
     int first = 1, second = 1;
     CKBOOL insideGroup = TRUE;
@@ -145,7 +151,7 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
     if (first == 1)
     {
         object = man->GetPhysicsObject((CK3dEntity *)a);
-        if (!object || object->m_CollisionTick != context->GetTimeManager()->GetMainTickCount())
+        if (!object || object->m_LastTick != context->GetTimeManager()->GetMainTickCount())
         {
             beh->ActivateOutput(0, TRUE);
             return CKBR_OK;
@@ -157,14 +163,14 @@ int PhysicsCollisionEvent(const CKBehaviorContext &behcontext)
         return CKBR_OK;
     }
 
-    int count = object ? object->m_Collisions.Size() : man->m_Listener.hits.Size();
+    int count = object ? object->m_Collisions.Size() : man->m_Listener->hits.Size();
     while (data->Index < count)
     {
         int index = object ? object->m_Collisions[data->Index] : data->Index;
         ++data->Index;
-        if (index >= man->m_Listener.hits.Size())
+        if (index >= man->m_Listener->hits.Size())
             continue;
-        const PhysicsHit &hit = man->m_Listener.hits[index];
+        const PhysicsHit &hit = man->m_Listener->hits[index];
         if (hit.shock < minShock)
             continue;
         CK3dEntity *x = (CK3dEntity *)context->GetObject(hit.first);

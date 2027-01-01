@@ -77,7 +77,6 @@ int ModifyPhysicsGlobals(const CKBehaviorContext &behcontext)
     beh->GetInputParameterValue(STOP_DEBUG, &stopDebug);
 
     man->SetTimeFactor(physicsTimeFactor);
-    man->EnsureEnvironment();
     if (!man->GetEnvironment())
         return CKBR_GENERICERROR;
     man->SetGravity(gravity);

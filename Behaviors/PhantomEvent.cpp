@@ -71,7 +71,7 @@ static void StoreIntruders(PhysicsObject *object, IVP_U_Set_Active<IVP_Real_Obje
         if (other)
             object->m_Intruders.PushBack(PhysicsObjectID(other));
     }
-    object->m_PhantomTick = tick + 1;
+    object->m_LastTick = tick + 1;
 }
 
 int PhantomEvent(const CKBehaviorContext &behcontext)
@@ -93,12 +93,12 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
     }
 
     CKDWORD tick = context->GetTimeManager()->GetMainTickCount();
-    XArray<CK_ID> &inside = object->m_Intruders;
+    XList<CK_ID> &inside = object->m_Intruders;
     if (beh->IsInputActive(0))
     {
         beh->ActivateInput(0, FALSE);
         *index = set->len() - 1;
-        if (object->m_PhantomTick != tick)
+        if (object->m_LastTick != tick)
         {
             inside.Clear();
             StoreIntruders(object, set, index, tick);
@@ -115,21 +115,17 @@ int PhantomEvent(const CKBehaviorContext &behcontext)
         if (!other)
             continue;
         CK_ID id = PhysicsObjectID(other);
-        int i = 0;
-        while (i < inside.Size() && inside[i] != id)
-            ++i;
-        if (i == inside.Size())
+        if (!inside.Remove(id))
         {
             beh->SetOutputParameterObject(0, context->GetObject(id));
             beh->ActivateOutput(1, TRUE);
             return CKBR_OK;
         }
-        inside.RemoveAt(i);
     }
     if (inside.Size())
     {
-        beh->SetOutputParameterObject(0, context->GetObject(inside[0]));
-        inside.RemoveAt(0);
+        beh->SetOutputParameterObject(0, context->GetObject(inside.Front()));
+        inside.PopFront();
         beh->ActivateOutput(2, TRUE);
         return CKBR_OK;
     }

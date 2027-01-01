@@ -2,6 +2,9 @@
 // Modified for the Virtools Physics manager.
 #include "CKPhysicsManager.h"
 #include "Convert.h"
+#include "PhysicsVehicle.h"
+#include "ivp_compact_surface.hxx"
+#include "ivp_compact_ledge.hxx"
 #include "ivp_controller_motion.hxx"
 #include "ivp_controller_stiff_spring.hxx"
 #include "ivp_actuator.hxx"
@@ -65,19 +68,18 @@ static int PhysicsSurfaceString(CKParameter *p, char *s, CKBOOL read)
 }
 
 CKPhysicsManager::CKPhysicsManager(CKContext *context)
-    : CKBaseManager(context, PHYSICS_MANAGER_GUID, "Physics Manager"), m_Listener(this)
+    : CKBaseManager(context, PHYSICS_MANAGER_GUID, "Physics Manager")
 {
     ivp_set_fpu_control_word_callbacks(VxGetFPUControlWord, VxSetFPUControlWord);
-    m_Observed = NULL;
-    m_Serial = 0;
-    m_Debug = 0;
-    m_CollectDebug = true;
-    m_DebugMaterial = 0;
+    m_Listener = NULL;
+    m_Environment = NULL;
     m_ObjectType = -1;
     m_RayMaterial = -1;
-    m_CollisionFilterExclusivePair = NULL;
-    m_Environment = NULL;
-    m_TimeManager = NULL;
+    m_DefaultMaterial = NULL;
+    m_DebugMaterial = CK_ID(-1);
+    m_CollectDebug = TRUE;
+    m_Debug = 0;
+    m_FPUControlWord = 0;
     m_DeltaTime = 0.0f;
     m_PhysicsDeltaTime = 0.0f;
     m_PhysicsTimeFactor = 0.001f;
@@ -112,8 +114,47 @@ CKPhysicsManager::CKPhysicsManager(CKContext *context)
 CKPhysicsManager::~CKPhysicsManager()
 {
     DestroyEnvironment();
-    DeleteCars();
-    DeleteCollisionSurfaces();
+    DeleteCollisionSurfaces(FALSE);
+}
+
+CKStateChunk *CKPhysicsManager::SaveData(CKFile *file)
+{
+    if (!m_CollisionSurfaces.Size())
+        return NULL;
+
+    CKStateChunk *chunk = CreateCKStateChunk(0, file);
+    if (chunk)
+    {
+        chunk->StartWrite();
+        chunk->WriteIdentifier(PHYSICS_MANAGER_GUID.d1);
+        chunk->WriteInt(1);
+        SaveCollisionSurfaces(chunk);
+        chunk->CloseChunk();
+    }
+    return chunk;
+}
+
+CKERROR CKPhysicsManager::LoadData(CKStateChunk *chunk, CKFile *)
+{
+    if (!chunk)
+        return CKERR_INVALIDPARAMETER;
+
+    chunk->StartRead();
+    if (chunk->SeekIdentifier(PHYSICS_MANAGER_GUID.d1) && chunk->ReadInt() <= 1)
+        return LoadCollisionSurfaces(chunk);
+    return CK_OK;
+}
+
+CKERROR CKPhysicsManager::OnCKInit()
+{
+    m_FPUControlWord = VxGetFPUControlWord();
+    SetPhysicsPrecision();
+    RegisterAttributes();
+    m_PhysicsTimeFactor = 0.001f;
+    m_CollectDebug = TRUE;
+    m_Debug = 0;
+    m_DebugMaterial = CK_ID(-1);
+    return CK_OK;
 }
 
 CKERROR CKPhysicsManager::OnCKPlay()
@@ -126,26 +167,38 @@ CKERROR CKPhysicsManager::OnCKPlay()
 CKERROR CKPhysicsManager::OnCKPostReset()
 {
     DestroyEnvironment();
-    ClearCollisionSurfaces();
+    DeleteCollisionSurfaces(TRUE);
+    m_PhysicsTimeFactor = 0.001f;
+
+    CKAttributeManager *am = m_Context->GetAttributeManager();
+    const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(m_ObjectType);
+    while (objects.Size())
+    {
+        CKBeObject *object = (CKBeObject *)objects[0];
+        if (!object->RemoveAttribute(m_ObjectType))
+            break;
+    }
+
     for (int i = 0; i < m_Parameters.Size(); ++i)
     {
         int *value = (int *)m_Parameters[i]->GetWriteDataPtr();
         if (value)
             *value = 0;
     }
-    m_PhysicsTimeFactor = 0.001f;
     return CK_OK;
 }
 
 CKERROR CKPhysicsManager::PostClearAll()
 {
-    return OnCKPostReset();
+    RegisterAttributes();
+    DeleteCollisionSurfaces(FALSE);
+    return CK_OK;
 }
 
 CKERROR CKPhysicsManager::OnCKEnd()
 {
     DestroyEnvironment();
-    DeleteCollisionSurfaces();
+    DeleteCollisionSurfaces(FALSE);
     return CK_OK;
 }
 
@@ -160,26 +213,20 @@ static IVP_BOOL EntityIdentityLess(const void *a, const void *b)
 }
 #endif
 
-void CKPhysicsManager::CreateEnvironment()
+IVP_Environment *CKPhysicsManager::GetEnvironment()
 {
     if (m_Environment)
-        return;
+        return m_Environment;
 
     IVP_Application_Environment appEnv;
     appEnv.material_manager = new IVP_Material_Manager(IVP_TRUE);
     appEnv.performancecounter = new IVP_PerformanceCounter_Simple();
     appEnv.env_active_float_manager = new IVP_U_Active_Value_Manager(IVP_TRUE);
 
-    IVP_Collision_Filter_Coll_Group_Ident *groupCollisionFilter = new IVP_Collision_Filter_Coll_Group_Ident(IVP_TRUE);
-    m_CollisionFilterExclusivePair = new IVP_Collision_Filter_Exclusive_Pair;
-
-    IVP_Meta_Collision_Filter *collisionFilter = new IVP_Meta_Collision_Filter(IVP_TRUE);
-    collisionFilter->add_collision_filter(m_CollisionFilterExclusivePair);
-    collisionFilter->add_collision_filter(groupCollisionFilter);
-    appEnv.collision_filter = collisionFilter;
-
     IVP_Environment_Manager *envManager = IVP_Environment_Manager::get_environment_manager();
     m_Environment = envManager->create_environment(&appEnv, "NeMo", 0x7EFAD621);
+    if (!m_Environment)
+        return NULL;
 #if PHYSICS_STABLE_ENTITY_ORDER
     // The native object allocator does not preserve the original relationship
     // between object identity and address. Sphere contacts must use identity.
@@ -188,23 +235,61 @@ void CKPhysicsManager::CreateEnvironment()
 
     IVP_U_Point gravity = IVP_U_Point(0.0, -9.81, 0.0);
     m_Environment->set_gravity(&gravity);
+    m_Listener = new PhysicsCollisionListener(this);
+    m_Environment->add_listener_collision_global(m_Listener);
+
+    VxVector zero(0, 0, 0), one(1, 1, 1);
+    m_FixedObject.m_RealObject = CreatePhysicsBall("NULL fixed object", 0, 0, NULL, 0, zero, one,
+                                                  NULL, TRUE, TRUE, NULL, FALSE, NULL);
+    return m_Environment;
+}
+
+static void DeleteCollisionSurface(PhysicsCollisionSurface &entry)
+{
+    delete entry.m_SurfaceManager;
+    if (entry.m_CompactSurface)
+        ivp_free_aligned(entry.m_CompactSurface);
 }
 
 void CKPhysicsManager::DestroyEnvironment()
 {
-    ClearPhysicsState();
-    for (PhysicsObjectTable::Iterator it = m_PhysicsObjects.Begin(); it != m_PhysicsObjects.End(); ++it)
-    {
-        delete (*it)->m_Motion;
-        delete *it;
-    }
-    m_PhysicsObjects.Clear();
-    delete m_Environment;
-    m_Environment = NULL;
-    m_CollisionFilterExclusivePair = NULL;
+    StopCars(0);
+    for (PhysicsLinkTable::Iterator it = m_Links.Begin(); it != m_Links.End(); ++it)
+        (*it).Destroy();
+    m_Links.Clear();
 
-    DeleteMaterials();
-    ClearLiquidSurfaces();
+    if (m_Environment)
+    {
+        m_Environment->remove_listener_collision_global(m_Listener);
+        delete m_Environment;
+        m_Environment = NULL;
+        for (int i = 0; i < m_Listener->m_ReplacedSurfaces.Size(); ++i)
+            DeleteCollisionSurface(m_Listener->m_ReplacedSurfaces[i]);
+        delete m_Listener;
+        m_Listener = NULL;
+        m_FixedObject.m_RealObject = NULL;
+    }
+    for (int i = 0; i < m_LiquidSurfaces.Size(); ++i)
+        delete m_LiquidSurfaces[i];
+    m_LiquidSurfaces.Clear();
+    if (m_DefaultMaterial)
+    {
+        CKDestroyObject(m_DefaultMaterial);
+        m_DefaultMaterial = NULL;
+    }
+    m_CollectDebug = TRUE;
+    m_Debug = 0;
+    m_DebugMaterial = CK_ID(-1);
+}
+
+void CKPhysicsManager::SetPhysicsPrecision()
+{
+    VxSetFPUControlWord(m_FPUControlWord | 0x0300);
+}
+
+void CKPhysicsManager::RestorePrecision()
+{
+    VxSetFPUControlWord(m_FPUControlWord);
 }
 
 IVP_Time CKPhysicsManager::GetSimulationTime() const
@@ -224,8 +309,6 @@ void CKPhysicsManager::SetSimulationTimeStep(double step)
 
 void CKPhysicsManager::SetTimeFactor(float factor)
 {
-    if (factor < 0.0f)
-        factor = 0.0f;
     m_PhysicsTimeFactor = factor * 0.001f;
 }
 
@@ -254,18 +337,24 @@ IVP_SurfaceManager *CKPhysicsManager::GetSurfaceByName(const char *name, CKBOOL 
 }
 
 void CKPhysicsManager::AddCollisionSurface(const char *name, IVP_SurfaceManager *surface, IVP_Compact_Surface *compact,
-                                           CKBOOL rebuild)
+                                           CKBOOL save, CKBOOL rebuild)
 {
     PhysicsCollisionSurface entry(surface, compact);
+    entry.m_Save = save;
     entry.m_Rebuild = rebuild;
-    m_CollisionSurfaces.Insert(XString(name), entry);
-}
-
-static void DeleteCollisionSurface(PhysicsCollisionSurface &entry)
-{
-    delete entry.m_SurfaceManager;
-    if (entry.m_CompactSurface)
-        ivp_free_aligned(entry.m_CompactSurface);
+    XString key(name);
+    PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Find(key);
+    if (it != m_CollisionSurfaces.End())
+    {
+        // Existing polygons still refer to the previous surface until the world is destroyed.
+        if (m_Listener)
+            m_Listener->m_ReplacedSurfaces.PushBack(*it);
+        else
+            DeleteCollisionSurface(*it);
+        *it = entry;
+    }
+    else
+        m_CollisionSurfaces.Insert(key, entry);
 }
 
 void CKPhysicsManager::DeleteStoredSurface(const char *name)
@@ -279,18 +368,11 @@ void CKPhysicsManager::DeleteStoredSurface(const char *name)
     m_CollisionSurfaces.Remove(it);
 }
 
-void CKPhysicsManager::DeleteCollisionSurfaces()
-{
-    for (PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Begin(); it != m_CollisionSurfaces.End(); ++it)
-        DeleteCollisionSurface(*it);
-    m_CollisionSurfaces.Clear();
-}
-
-void CKPhysicsManager::ClearCollisionSurfaces()
+void CKPhysicsManager::DeleteCollisionSurfaces(CKBOOL rebuildOnly)
 {
     for (PhysicsCollisionSurfaceTable::Iterator it = m_CollisionSurfaces.Begin(); it != m_CollisionSurfaces.End();)
     {
-        if ((*it).m_Rebuild)
+        if (!rebuildOnly || (*it).m_Rebuild)
         {
             DeleteCollisionSurface(*it);
             it = m_CollisionSurfaces.Remove(it);
@@ -300,127 +382,100 @@ void CKPhysicsManager::ClearCollisionSurfaces()
     }
 }
 
-void CKPhysicsManager::OwnMaterial(CK3dEntity *owner, IVP_Material *material)
+void CKPhysicsManager::SaveCollisionSurfaces(CKStateChunk *chunk)
 {
-    if (!owner || !material)
-        return;
+    int count = 0;
+    PhysicsCollisionSurfaceTable::Iterator it;
+    for (it = m_CollisionSurfaces.Begin(); it != m_CollisionSurfaces.End(); ++it)
+        if ((*it).m_Save)
+            ++count;
 
-    m_MaterialOwners.add(new PhysicsMaterialOwner(owner->GetID(), material));
+    chunk->WriteInt(count);
+    for (it = m_CollisionSurfaces.Begin(); it != m_CollisionSurfaces.End(); ++it)
+    {
+        if (!(*it).m_Save)
+            continue;
+        XString name = it.GetKey();
+        IVP_Compact_Surface *surface = (*it).m_CompactSurface;
+        chunk->WriteString(name.Str());
+        chunk->WriteBuffer(surface->get_size(), surface);
+    }
 }
 
-void CKPhysicsManager::DeleteMaterial(CK_ID owner)
+CKERROR CKPhysicsManager::LoadCollisionSurfaces(CKStateChunk *chunk)
 {
-    for (int i = m_MaterialOwners.len() - 1; i >= 0; --i)
+    int count = chunk->ReadInt();
+    for (int i = 0; i < count; ++i)
     {
-        PhysicsMaterialOwner *owned = m_MaterialOwners.element_at(i);
-        if (owned && owned->m_Owner == owner)
+        char *text = NULL;
+        if (chunk->ReadString(&text) <= 0 || !text)
+            return CKERR_INVALIDPARAMETER;
+        XString name(text);
+        CKDeletePointer(text);
+        void *buffer = NULL;
+        int size = chunk->ReadBuffer(&buffer);
+        if (!buffer || size < (int)sizeof(IVP_Compact_Surface) ||
+            ((IVP_Compact_Surface *)buffer)->get_size() != size)
         {
-            m_MaterialOwners.remove_at(i);
-            delete owned->m_Material;
-            delete owned;
+            if (buffer)
+                CKDeletePointer(buffer);
+            return CKERR_INVALIDPARAMETER;
         }
-    }
-}
-
-void CKPhysicsManager::DeleteMaterials()
-{
-    for (int i = m_MaterialOwners.len() - 1; i >= 0; --i)
-    {
-        PhysicsMaterialOwner *owned = m_MaterialOwners.element_at(i);
-        m_MaterialOwners.remove_at(i);
-        if (owned)
+        IVP_Compact_Surface *surface = (IVP_Compact_Surface *)ivp_malloc_aligned(size, 16);
+        if (!surface)
         {
-            delete owned->m_Material;
-            delete owned;
+            CKDeletePointer(buffer);
+            return CKERR_OUTOFMEMORY;
         }
-    }
-}
+        memcpy(surface, buffer, size);
+        CKDeletePointer(buffer);
 
-void CKPhysicsManager::ClearLiquidSurfaces()
-{
-    const int len = m_LiquidSurfaces.len();
-    for (int i = len - 1; i >= 0; --i)
-    {
-        IVP_Liquid_Surface_Descriptor_Simple *surface = m_LiquidSurfaces.element_at(i);
-        m_LiquidSurfaces.remove_at(i);
-        delete surface;
+        IVP_SurfaceManager *manager = new IVP_SurfaceManager_Polygon(surface);
+        AddCollisionSurface(name.CStr(), manager, surface, TRUE, FALSE);
     }
-}
-
-void CKPhysicsManager::EnsureEnvironment()
-{
-    if (!GetEnvironment())
-        CreateEnvironment();
-    if (GetEnvironment() && m_Observed != GetEnvironment())
-    {
-        m_Observed = GetEnvironment();
-        m_Observed->add_listener_collision_global(&m_Listener);
-    }
+    return CK_OK;
 }
 
 void CKPhysicsManager::OnPhysicsAttribute(CKAttributeType, CKBOOL added, CKBeObject *obj, void *arg)
 {
-    if (!added && obj)
-        static_cast<CKPhysicsManager *>(arg)->RemoveBody(static_cast<CK3dEntity *>(obj));
+    CK3dEntity *entity = (CK3dEntity *)obj;
+    CKDWORD flags = entity->GetMoveableFlags();
+    if (added)
+    {
+        entity->SetMoveableFlags(flags | VX_MOVEABLE_DONTUPDATEFROMPARENT);
+        return;
+    }
+
+    entity->SetMoveableFlags(flags & ~VX_MOVEABLE_DONTUPDATEFROMPARENT);
+    CKPhysicsManager *man = (CKPhysicsManager *)arg;
+    PhysicsObject *object = man->GetPhysicsObject(entity);
+    if (!object)
+        return;
+    if (man->m_Environment && object->m_RealObject)
+    {
+        man->DetachObject(entity->GetID());
+        delete object->m_Motion;
+        object->m_RealObject->delete_silently();
+    }
+    delete object->m_Material;
+    delete object;
 }
 
-CKERROR CKPhysicsManager::OnCKInit()
+void CKPhysicsManager::RegisterAttributes()
 {
     CKAttributeManager *am = m_Context->GetAttributeManager();
     am->AddCategory("Physics Manager", FALSE);
-    m_ObjectType = am->RegisterNewAttributeType("Physics Object", CKPGUID_POINTER, CKCID_3DENTITY,
-                                                static_cast<CK_ATTRIBUT_FLAGS>(76));
+    CK_ATTRIBUT_FLAGS flags = (CK_ATTRIBUT_FLAGS)(CK_ATTRIBUT_HIDDEN | CK_ATTRIBUT_DONOTSAVE | CK_ATTRIBUT_DONOTCOPY);
+    m_ObjectType = am->RegisterNewAttributeType("Physics Object", CKPGUID_POINTER, CKCID_3DENTITY, flags);
+    am->SetAttributeCategory(m_ObjectType, "Physics Manager");
+    am->SetAttributeCallbackFunction(m_ObjectType, OnPhysicsAttribute, this);
     m_RayMaterial =
         am->RegisterNewAttributeType("Physics Raycast Car Material", CKPGUID_FLOAT, CKCID_MATERIAL, CK_ATTRIBUT_SYSTEM);
-    am->SetAttributeCategory(m_ObjectType, "Physics Manager");
     am->SetAttributeCategory(m_RayMaterial, "Physics Manager");
-    am->SetAttributeCallbackFunction(m_ObjectType, OnPhysicsAttribute, this);
-    m_TimeManager = m_Context->GetTimeManager();
-    return CK_OK;
-}
-
-void CKPhysicsManager::TrackObject(CK3dEntity *e, float radius)
-{
-    m_Surfaces[e->GetID()] = radius;
-    e->SetAttribute(m_ObjectType);
-    if (CKParameterOut *p = e->GetAttributeParameter(m_ObjectType))
-    {
-        PhysicsObject *record = GetPhysicsObject(e);
-        p->SetValue(&record, sizeof(record));
-    }
-}
-
-void CKPhysicsManager::ClearPhysicsState()
-{
-    XArray<CK_ID> active;
-    for (PhysicsSurfaceTable::Iterator s = m_Surfaces.Begin(); s != m_Surfaces.End(); ++s)
-        active.PushBack(s.GetKey());
-    m_Surfaces.Clear();
-    for (int i = 0; i < active.Size(); ++i)
-    {
-        CK3dEntity *e = static_cast<CK3dEntity *>(m_Context->GetObject(active[i]));
-        if (e)
-            e->RemoveAttribute(m_ObjectType);
-    }
-    m_DebugMaterial = 0;
-    m_CollectDebug = true;
-    StopCars(0);
-    if (m_Observed && m_Observed == GetEnvironment())
-    {
-        m_Observed->remove_listener_collision_global(&m_Listener);
-        for (PhysicsLinkTable::Iterator it = m_Links.Begin(); it != m_Links.End(); ++it)
-            (*it).Destroy();
-    }
-    m_Observed = NULL;
-    m_Links.Clear();
-    m_Listener.contacts.Clear();
-    m_Listener.hits.Clear();
-    m_Debug = 0;
 }
 
 void CKPhysicsManager::DetachObject(CK_ID owner)
 {
-    m_Surfaces.Remove(owner);
     StopCars(owner);
     for (PhysicsLinkTable::Iterator it = m_Links.Begin(); it != m_Links.End();)
     {
@@ -433,63 +488,72 @@ void CKPhysicsManager::DetachObject(CK_ID owner)
         else
             ++it;
     }
-    for (int i = m_Listener.contacts.Size() - 1; i >= 0; --i)
+    if (!m_Listener)
+        return;
+    for (int i = m_Listener->contacts.Size() - 1; i >= 0; --i)
     {
-        PhysicsContactPair &p = m_Listener.contacts[i];
+        PhysicsContactPair &p = m_Listener->contacts[i];
         if (p.first == owner || p.second == owner)
-            m_Listener.contacts.RemoveAt(i);
+            m_Listener->contacts.RemoveAt(i);
     }
 }
 
-CKERROR CKPhysicsManager::SequenceToBeDeleted(CK_ID *ids, int count)
+CKERROR CKPhysicsManager::SequenceToBeDeleted(CK_ID *, int)
 {
-    for (int i = 0; i < count; ++i)
+    CKAttributeManager *am = m_Context->GetAttributeManager();
+    const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(m_ObjectType);
+    for (int i = 0; i < objects.Size();)
     {
-        if (m_PhysicsObjects.Find(ids[i]) != m_PhysicsObjects.End())
-            RemoveBody((CK3dEntity *)m_Context->GetObject(ids[i]));
+        CK3dEntity *entity = (CK3dEntity *)objects[i];
+        if (entity->IsToBeDeleted() && CKIsChildClassOf(entity, CKCID_3DENTITY) && GetBody(entity))
+            RemoveBody(entity, FALSE);
         else
-            DetachObject(ids[i]);
+            ++i;
     }
     return CK_OK;
 }
 
 void CKPhysicsManager::RemoveBody(CK3dEntity *ent, CKBOOL silent)
 {
-    IVP_Real_Object *o = GetBody(ent);
-    if (!o)
-        return;
-    bool tracked = m_Surfaces.Find(ent->GetID()) != m_Surfaces.End();
-    DetachObject(ent->GetID());
     PhysicsObject *object = GetPhysicsObject(ent);
+    if (!object || !object->m_RealObject)
+        return;
+    DetachObject(ent->GetID());
     delete object->m_Motion;
     object->m_Motion = NULL;
     if (silent)
-        o->delete_silently();
+        object->m_RealObject->delete_silently();
     else
-        o->delete_and_check_vicinity();
-    RemovePhysicsObject(ent);
-    if (tracked && ent->GetAttributeParameter(m_ObjectType))
-        ent->RemoveAttribute(m_ObjectType);
+        object->m_RealObject->delete_and_check_vicinity();
+    object->m_RealObject = NULL;
+    ent->RemoveAttribute(m_ObjectType);
 }
 
 CKERROR CKPhysicsManager::PreProcess()
 {
-    if (!GetEnvironment() || !GetPhysicsObjectCount() || !m_TimeManager)
+    CKAttributeManager *am = m_Context->GetAttributeManager();
+    const XObjectPointerArray &entities = am->GetGlobalAttributeListPtr(m_ObjectType);
+    if (!m_Environment || !entities.Size())
         return CK_OK;
-    m_Listener.hits.Clear();
+
+    SetPhysicsPrecision();
+    m_Listener->hits.Clear();
     // 0x10003DEE stores two float copies with FST, then passes the
     // unrounded value as a double to simulate_dtime. Do not reload either float.
-    double dt = m_TimeManager->GetLastDeltaTime();
+    double dt = m_Context->GetTimeManager()->GetLastDeltaTime();
     if (dt > 200.0)
         dt = 200.0;
     const double smooth = (dt + 3.0 * m_DeltaTime) * .25;
     m_DeltaTime = float(smooth);
     const double seconds = smooth * m_PhysicsTimeFactor;
     m_PhysicsDeltaTime = float(seconds);
-    GetEnvironment()->simulate_dtime(seconds);
-    const XObjectPointerArray &entities = m_Context->GetAttributeManager()->GetGlobalAttributeListPtr(m_ObjectType);
+    m_Environment->simulate_dtime(seconds);
+    for (int i = 0; i < m_Vehicles.Size(); ++i)
+        if (m_Vehicles[i]->m_Raycast)
+            m_Vehicles[i]->m_CarSystem->update_wheel_positions();
     for (int i = 0; i < entities.Size(); ++i)
-        UpdateObjectWorldMatrix(GetBody((CK3dEntity *)entities[i]));
+        UpdateObjectWorldMatrix((CK3dEntity *)entities[i]);
+    RestorePrecision();
     return CK_OK;
 }
 
@@ -509,84 +573,163 @@ void PhysicsLink::Destroy()
     ptr = NULL;
 }
 
-static void DrawPhysicsLine(CKRenderContext *rc, const VxVector &a, const VxVector &b, CKDWORD color)
+static void SetPhysicsRenderStates(CKRenderContext *rc, CKBOOL zWrite)
 {
-    VxDrawPrimitiveData *data = rc->GetDrawPrimitiveStructure(CKRST_DP_TR_CL_VC, 2);
+    rc->SetState(VXRENDERSTATE_CULLMODE, VXCULL_NONE);
+    rc->SetState(VXRENDERSTATE_ZWRITEENABLE, zWrite);
+    rc->SetState(VXRENDERSTATE_ALPHABLENDENABLE, FALSE);
+    rc->SetState(VXRENDERSTATE_SRCBLEND, VXBLEND_ONE);
+    rc->SetState(VXRENDERSTATE_DESTBLEND, VXBLEND_ZERO);
+}
+
+static CKWORD *PhysicsIndices(CKRenderContext *rc, int count)
+{
+    CKWORD *indices = rc->GetDrawPrimitiveIndices(count);
+    if (indices)
+        for (int i = 0; i < count; ++i)
+            indices[i] = (CKWORD)i;
+    return indices;
+}
+
+void CKPhysicsManager::DrawSprings(CKRenderContext *rc)
+{
+    int count = 0;
+    PhysicsLinkTable::Iterator it;
+    for (it = m_Links.Begin(); it != m_Links.End(); ++it)
+        if ((*it).kind == PHYSICS_SPRING && (*it).debug)
+            count += 2;
+    if (!count || count > 65536)
+        return;
+
+    VxDrawPrimitiveData *data = rc->GetDrawPrimitiveStructure(CKRST_DP_TR_CL_VC, count);
     if (!data || !data->PositionPtr || !data->ColorPtr)
         return;
-    char *v = static_cast<char *>(data->PositionPtr);
-    char *c = static_cast<char *>(data->ColorPtr);
-    memcpy(v, &a, sizeof(a));
-    memcpy(v + data->PositionStride, &b, sizeof(b));
-    memcpy(c, &color, 4);
-    memcpy(c + data->ColorStride, &color, 4);
-    CKWORD indices[] = {0, 1};
-    rc->DrawPrimitive(VX_LINELIST, indices, 2, data);
+    SetPhysicsRenderStates(rc, FALSE);
+    CKDWORD color = RGBAFTOCOLOR(0, 1, 0, 1);
+    VxFillStructure(count, data->ColorPtr, data->ColorStride, sizeof(color), &color);
+    CKBYTE *position = (CKBYTE *)data->PositionPtr;
+    for (it = m_Links.Begin(); it != m_Links.End(); ++it)
+    {
+        PhysicsLink &spring = *it;
+        if (spring.kind != PHYSICS_SPRING || !spring.debug)
+            continue;
+        for (int i = 0; i < 2; ++i)
+        {
+            CK3dEntity *entity = (CK3dEntity *)m_Context->GetObject(i ? spring.second : spring.first);
+            VxVector point = i ? spring.localB : spring.localA;
+            if (entity)
+                entity->Transform((VxVector *)position, &point);
+            else
+                *(VxVector *)position = point;
+            ((float *)position)[3] = 1.0f;
+            position += data->PositionStride;
+        }
+    }
+    CKWORD *indices = PhysicsIndices(rc, count);
+    rc->SetWorldTransformationMatrix(VxMatrix::Identity());
+    if (indices)
+        rc->DrawPrimitive(VX_LINELIST, indices, count, data);
+}
+
+void CKPhysicsManager::DrawSurfaces(CKRenderContext *rc)
+{
+    CKAttributeManager *am = m_Context->GetAttributeManager();
+    const XObjectPointerArray &objects = am->GetGlobalAttributeListPtr(m_ObjectType);
+    if (!objects.Size())
+        return;
+
+    SetPhysicsRenderStates(rc, TRUE);
+    CKMaterial *material = (CKMaterial *)m_Context->GetObject(m_DebugMaterial);
+    if (!material)
+    {
+        if (!m_DefaultMaterial)
+        {
+            m_DefaultMaterial = (CKMaterial *)m_Context->CreateObject(CKCID_MATERIAL);
+            if (!m_DefaultMaterial)
+                return;
+            m_DefaultMaterial->ModifyObjectFlags(CK_OBJECT_INTERFACEOBJ | CK_OBJECT_PRIVATE | CK_OBJECT_NOTTOBESAVED, 0);
+            m_DefaultMaterial->SetAmbient(VxColor(0.0f, 0.0f, 0.0f, 0.0f));
+            m_DefaultMaterial->SetDiffuse(VxColor(0.0f, .9f, 0.0f, .5f));
+            m_DefaultMaterial->SetEmissive(VxColor(0.0f, .2f, 0.0f, 0.0f));
+            m_DefaultMaterial->SetSpecular(VxColor(0.0f, 0.0f, 0.0f, 0.0f));
+            m_DefaultMaterial->EnableAlphaBlend(TRUE);
+            m_DefaultMaterial->SetSourceBlend(VXBLEND_SRCALPHA);
+            m_DefaultMaterial->SetDestBlend(VXBLEND_INVSRCALPHA);
+        }
+        material = m_DefaultMaterial;
+    }
+    material->SetAsCurrent(rc, TRUE, 0);
+
+    IVP_U_BigVector<IVP_Compact_Ledge> ledges;
+    for (int i = 0; i < objects.Size(); ++i)
+    {
+        CK3dEntity *entity = (CK3dEntity *)objects[i];
+        if (entity->IsAllOutsideFrustrum())
+            continue;
+        PhysicsObject *object = GetPhysicsObject(entity);
+        IVP_SurfaceManager *surface = object ? object->m_SurfaceManager : NULL;
+        if (!surface || surface->get_type() != IVP_SURMAN_POLYGON)
+            continue;
+
+        ledges.remove_all();
+        surface->get_all_terminal_ledges(&ledges);
+        int count = 0;
+        for (int j = 0; j < ledges.len(); ++j)
+            count += 3 * ledges.element_at(j)->get_n_triangles();
+        if (!count || count > 65536)
+            continue;
+
+        VxDrawPrimitiveData *data = rc->GetDrawPrimitiveStructure(CKRST_DP_TR_CL_VNT, count);
+        if (!data || !data->PositionPtr || !data->NormalPtr)
+            continue;
+        CKBYTE *position = (CKBYTE *)data->PositionPtr;
+        CKBYTE *normal = (CKBYTE *)data->NormalPtr;
+        for (int j = 0; j < ledges.len(); ++j)
+        {
+            const IVP_Compact_Ledge *ledge = ledges.element_at(j);
+            const IVP_Compact_Triangle *triangle = ledge->get_first_triangle();
+            for (int k = 0; k < ledge->get_n_triangles(); ++k, triangle = triangle->get_next_tri())
+            {
+                VxVector points[3];
+                for (int n = 0; n < 3; ++n)
+                {
+                    const IVP_Compact_Poly_Point *point = triangle->get_edge(n)->get_start_point(ledge);
+                    points[n].Set(point->k[0], point->k[1], point->k[2]);
+                    *(VxVector *)position = points[n];
+                    ((float *)position)[3] = 1.0f;
+                    position += data->PositionStride;
+                }
+                VxVector face = CrossProduct(points[1] - points[0], points[2] - points[0]);
+                for (int n = 0; n < 3; ++n)
+                {
+                    *(VxVector *)normal = face;
+                    normal += data->NormalStride;
+                }
+            }
+        }
+        CKWORD *indices = PhysicsIndices(rc, count);
+        if (!indices)
+            continue;
+        entity->SetScale3f(1, 1, 1, FALSE, TRUE);
+        rc->SetWorldTransformationMatrix(entity->GetWorldMatrix());
+        entity->SetScale(&object->m_WorldScale, FALSE, TRUE);
+        VxMatrix projection = rc->GetProjectionTransformationMatrix();
+        projection[3][2] = -1.005f;
+        rc->SetProjectionTransformationMatrix(projection);
+        rc->DrawPrimitive(VX_TRIANGLELIST, indices, count, data);
+        projection[3][2] = -1.0f;
+        rc->SetProjectionTransformationMatrix(projection);
+    }
 }
 
 CKERROR CKPhysicsManager::OnPostRender(CKRenderContext *rc)
 {
-    if (!rc || !m_Debug || !m_CollectDebug)
+    if (!rc || !m_Debug)
         return CK_OK;
-    VxMatrix prev = rc->GetWorldTransformationMatrix();
-    VxMatrix identity;
-    identity.SetIdentity();
-    rc->SetWorldTransformationMatrix(identity);
-    CKMaterial *material = static_cast<CKMaterial *>(m_Context->GetObject(m_DebugMaterial));
-    if (material)
-        rc->SetCurrentMaterial(material, FALSE);
-
     if (m_Debug & 1)
-        for (PhysicsLinkTable::Iterator entry = m_Links.Begin(); entry != m_Links.End(); ++entry)
-        {
-            PhysicsLink &l = *entry;
-            if (l.kind != PHYSICS_SPRING)
-                continue;
-            CK3dEntity *a = static_cast<CK3dEntity *>(m_Context->GetObject(l.first));
-            CK3dEntity *b = static_cast<CK3dEntity *>(m_Context->GetObject(l.second));
-            VxVector p = l.localA, q = l.localB;
-            if (a)
-                a->Transform(&p, &l.localA);
-            if (b)
-                b->Transform(&q, &l.localB);
-            DrawPhysicsLine(rc, p, q, 0xffffcc00);
-        }
+        DrawSprings(rc);
     if (m_Debug & 2)
-        for (PhysicsSurfaceTable::Iterator entry = m_Surfaces.Begin(); entry != m_Surfaces.End(); ++entry)
-        {
-            CK3dEntity *e = static_cast<CK3dEntity *>(m_Context->GetObject(entry.GetKey()));
-            if (!e)
-                continue;
-            if ((*entry) > 0)
-            {
-                for (int axis = 0; axis < 3; ++axis)
-                {
-                    VxVector last;
-                    for (int i = 0; i <= 32; ++i)
-                    {
-                        float angle = i * .19634954f;
-                        VxVector p = PhysicsPosition(e);
-                        p[axis] += (*entry) * cosf(angle);
-                        p[(axis + 1) % 3] += (*entry) * sinf(angle);
-                        if (i)
-                            DrawPhysicsLine(rc, last, p, 0xff66ffff);
-                        last = p;
-                    }
-                }
-            }
-            else if (CKMesh *mesh = e->GetCurrentMesh())
-            {
-                for (int i = 0; i < mesh->GetFaceCount(); ++i)
-                {
-                    VxVector p[3];
-                    for (int j = 0; j < 3; ++j)
-                        e->Transform(&p[j], &mesh->GetFaceVertex(i, j));
-                    for (int j = 0; j < 3; ++j)
-                        DrawPhysicsLine(rc, p[j], p[(j + 1) % 3], 0xff66ffff);
-                }
-            }
-        }
-    rc->SetWorldTransformationMatrix(prev);
+        DrawSurfaces(rc);
     return CK_OK;
 }
 
@@ -621,7 +764,11 @@ void CKPhysicsManager::StoreLink(CKBehavior *beh, PhysicsLink &link)
     int handle = 0;
     if (link.ptr)
     {
-        handle = ++m_Serial;
+        CKDWORD key = (CKDWORD)(size_t)link.ptr;
+        while (!key || m_Links.Find((int)key) != m_Links.End())
+            ++key;
+        handle = (int)key;
+        link.debug = m_CollectDebug;
         m_Links[handle] = link;
     }
     if (beh->GetOutputParameterCount())
