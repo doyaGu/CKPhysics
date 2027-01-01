@@ -138,6 +138,10 @@ int CKPhysicsManager::CreatePhysicsObjectOnParameters(
         return CKERR_INVALIDPARAMETER;
     }
 
+    // IVP reserves the last byte for a terminator. Retail compares all eight bytes.
+    if (collisionGroup && strlen(collisionGroup) >= IVP_NO_COLL_GROUP_STRING_LEN)
+        memcpy(obj->nocoll_group_ident, collisionGroup, IVP_NO_COLL_GROUP_STRING_LEN);
+
     PhysicsObject *po = new PhysicsObject;
     po->m_SurfaceManager = surman;
     po->m_RealObject = obj;

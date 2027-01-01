@@ -19,13 +19,7 @@ PhysicsRayCar::PhysicsRayCar(CKPhysicsManager *manager, IVP_Template_Car_System 
         m_Friction[i] = 0.0f;
         m_Normal[i].set(0, 1, 0);
 
-        IVP_Raycast_Car_Wheel &wheel = wheels_of_car[i];
-        float offset = gravity_y_direction * car->raycast_startpoint_height_offset;
-        wheel.distance_orig_hp_to_hp = wheel.hp_cs.k[index_y] + offset;
-        wheel.spring_len = gravity_y_direction * (wheel.distance_orig_hp_to_hp - car->spring_pre_tension[i]);
-        wheel.hp_cs.k[index_y] = -offset;
-        wheel.friction_of_wheel = car->friction_of_wheel[i];
-        wheel.torque = 0.0f;
+        wheels_of_car[i].torque = 0.0f;
     }
     m_PhysicsManager->m_RayCars.PushBack(this);
 }

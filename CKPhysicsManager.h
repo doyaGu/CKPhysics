@@ -157,7 +157,6 @@ public:
     void RestorePrecision();
     CKBOOL IsBodyInWorld(IVP_Real_Object *body) const;
     CKBOOL IsControllerInWorld(IVP_Controller *controller) const;
-    void DetachObject(CK3dEntity *entity);
     IVP_Controller *GetController(CKBehavior *beh);
     IVP_Controller *ReleaseController(CKBehavior *beh);
     void AddSpring(IVP_Actuator_Two_Point *spring, IVP_Template_Two_Point *tmpl);

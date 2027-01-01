@@ -104,9 +104,75 @@ static void CheckStoredSurface(CKBaseManager *manager, CKParameterOut *attribute
     DeleteCKStateChunk(chunk);
 }
 
+#ifdef _WIN32
+static void CheckRendering(CKContext *context, CKPhysicsManager *manager, HWND window, const char *filename)
+{
+    CKRenderManager *rm = context->GetRenderManager();
+    check(rm && rm->GetRenderDriverCount(), "render driver");
+    CKRenderContext *rc = rm->CreateRenderContext(window, 0);
+    check(rc != NULL, "render context");
+    CKCamera *camera = (CKCamera *)context->CreateObject(CKCID_CAMERA, "Camera");
+    VxVector cameraPosition(0, 0, -8);
+    camera->SetPosition(&cameraPosition);
+    camera->SetFrontPlane(1);
+    camera->SetBackPlane(100);
+    rc->AttachViewpointToCamera(camera);
+    manager->OnCKPlay();
+    char name[] = "Box";
+    CK3dEntity *entity = box(context, name, 1, 1.5f, 1);
+    VxVector pos(-1, 0, 0);
+    entity->SetPosition(&pos);
+    Physicalize(context, entity, FALSE);
+    CheckSprings(context, manager, entity);
+    CKBehavior *debug = block(context, entity, CKGUID(0x5EAB4916, 0x440E3E54));
+    CKMaterial *material = (CKMaterial *)context->CreateObject(CKCID_MATERIAL, "Test");
+    material->SetEmissive(VxColor(.6f, .1f, .3f, 1.0f));
+    CK_ID custom = material->GetID();
+
+    FILE *file = fopen(filename, "wb");
+    check(file != NULL, "open render capture");
+    CKBYTE *previous = NULL;
+    for (int i = 0; i < 6; ++i)
+    {
+        if (i == 4)
+        {
+            debug->GetInputParameter(1)->GetRealSource()->SetValue(&custom);
+            VxVector size(.75f, .5f, 1.0f);
+            entity->SetScale(&size, FALSE, TRUE);
+            VxVector axis(0, 1, 0);
+            entity->Rotate(&axis, .37f);
+        }
+        int show = i < 4 ? i : i - 2;
+        debug->GetInputParameter(0)->GetRealSource()->SetValue(&show);
+        Execute(context, debug);
+        rc->PrepareCameras();
+        rc->Clear((CK_RENDER_FLAGS)(CK_RENDER_CLEARZ | CK_RENDER_CLEARBACK));
+        rc->DrawScene();
+        VxImageDescEx image;
+        int size = rc->DumpToMemory(NULL, VXBUFFER_BACKBUFFER, image);
+        check(size == 256 * 256 * 4 && image.Width == 256 && image.Height == 256, "back buffer");
+        image.Image = new CKBYTE[size];
+        memset(image.Image, 0, size);
+        rc->DumpToMemory(NULL, VXBUFFER_BACKBUFFER, image);
+        check(!previous || memcmp(image.Image, previous, size), "distinct debug modes");
+        check(fwrite(image.Image, 1, size, file) == (size_t)size, "render capture");
+        delete [] previous;
+        previous = image.Image;
+    }
+    delete [] previous;
+    check(fclose(file) == 0, "close render capture");
+    manager->OnCKPostReset();
+    rm->DestroyRenderContext(rc);
+}
+#endif
+
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc != 3
+#ifdef _WIN32
+        && argc != 4
+#endif
+    )
         return 1;
     check(CKStartUp() == CK_OK, "startup");
     for (int i = 1; i <= 2; ++i)
@@ -117,6 +183,19 @@ int main(int argc, char **argv)
     CKBaseManager *manager = context->GetManagerByGuid(CKGUID(0x02B90B3D, 0x518D34DF));
     check(manager && manager->GetValidFunctionsMask() == 0x008201E5, "callbacks");
     CKPhysicsManager *physics = (CKPhysicsManager *)manager;
+#ifdef _WIN32
+    if (argc == 4)
+    {
+        HWND window = CreateWindowExA(0, "STATIC", "Physics", WS_POPUP, 0, 0, 256, 256,
+                                      NULL, NULL, GetModuleHandle(NULL), NULL);
+        check(window != NULL, "render window");
+        CheckRendering(context, physics, window, argv[3]);
+        CKCloseContext(context);
+        CKShutdown();
+        DestroyWindow(window);
+        return 0;
+    }
+#endif
 #if defined(_M_IX86)
     const char *base = (const char *)physics;
     check((const char *)&physics->m_Listener - base == 0x28 &&

@@ -120,6 +120,8 @@ int ModifyPhysicsProperties(const CKBehaviorContext &behcontext)
         char *group = (char *)beh->GetInputParameterReadDataPtr(COLLISION_GROUP);
         if (!group || strlen(group) < IVP_NO_COLL_GROUP_STRING_LEN)
             obj->change_nocoll_group_ident(group);
+        else if (strlen(group) == IVP_NO_COLL_GROUP_STRING_LEN)
+            memcpy(obj->nocoll_group_ident, group, IVP_NO_COLL_GROUP_STRING_LEN);
     }
     if (changeMask & 32)
     {

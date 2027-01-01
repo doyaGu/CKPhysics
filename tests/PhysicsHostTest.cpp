@@ -93,10 +93,54 @@ static void CheckCarAnchors(CKContext *ctx)
     }
 }
 
+static void CheckCarSettings(CKContext *ctx, int version)
+{
+    CK3dEntity *owner = (CK3dEntity *)ctx->CreateObject(CKCID_3DOBJECT, "Settings");
+    CKBehavior *car = block(ctx, owner, CKGUID(0x1B744037, 0x7F455BFF));
+    car->SetVersion(version);
+    PhysicsVehicle *state = NULL;
+    if (car->GetLocalParameter(0)->GetDataSize() == sizeof(state))
+        car->GetLocalParameterValue(0, &state);
+    if (!state)
+        car->CallCallbackFunction(CKM_BEHAVIORATTACH);
+    car->GetLocalParameterValue(0, &state);
+    check(state != NULL, "settings state");
+
+    float mass = 1.75f;
+    float wheels[] = {.25f, .35f};
+    run(ctx, car);
+    check(!car->IsInputActive(0) && state->m_ControlIndex == (version >= 0x30000 ? 5 : 4), "missing body");
+    BindCarParameters(ctx, car, 0, 1, 1, &mass);
+    run(ctx, car);
+    check(state->m_Mass == mass && !state->m_Chassis, "missing suspension");
+    BindCarParameters(ctx, car, 1, 2, 1, wheels);
+    run(ctx, car);
+    check(state->m_WheelMass[1] == wheels[1] && !state->m_CarSystem, "missing engine");
+
+    int flags[] = {0, 8, 9, 11, 1, 0};
+    CKParameterIn *last = NULL;
+    for (int i = 0; i < 6; ++i)
+    {
+        int analog = flags[i] & 1;
+        bool manual = version > 0x10000 && (flags[i] & 8);
+        CKBehaviorIO *first = car->GetInput(2);
+        car->SetLocalParameterValue(1, &flags[i]);
+        car->CallCallbackFunction(CKM_BEHAVIORSETTINGSEDITED);
+        check(state->m_Analog == analog && !!state->m_Manual == manual, "control settings");
+        check(car->GetInputCount() == (analog ? 4 : 8) + (manual ? 2 : 0), "control inputs");
+        check(car->GetInputParameterCount() == (analog ? 7 : 5), "control parameters");
+        if (i != 2 && i != 5)
+            check(first == car->GetInput(2), "keep existing connections");
+        if (i == 2)
+            last = car->GetInputParameter(6);
+    }
+    check(car->GetInputParameter(4) == last, "retail parameter removal order");
+}
+
 static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, float groundExtent, int frames,
                   CarStop stop = CarOff)
 {
-    char name[] = "body";
+    char name[] = "body1234_long";
     CK3dEntity *chassis = box(ctx, name, .8f, .25f, 1.8f);
     char labels[][10] = {"wheel_FL", "wheel_FR", "wheel_BL", "wheel_BR"};
     for (int i = 0; i < 4; ++i)
@@ -113,6 +157,11 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
         car->GetLocalParameterValue(0, &state);
     if (!state)
         car->CallCallbackFunction(CKM_BEHAVIORATTACH);
+
+    car->GetLocalParameterValue(0, &state);
+    check(state != NULL, "vehicle state");
+    state->m_Unused1C = 0x3fedcba9;
+    state->m_Unused60 = 0x40123456;
 
     if (stop != CarOff)
     {
@@ -158,11 +207,16 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                     ctx->GetAttributeManager()->GetGlobalAttributeListPtr(attr).Size());
         }
         check(result == CKBR_ACTIVATENEXTFRAME, "car active");
+        check(state->m_Unused1C == 0x3fedcba9 && state->m_Unused60 == 0x40123456, "vehicle storage");
         m->PreProcess();
         if (stop != CarOff)
         {
             car->GetLocalParameterValue(0, &state);
             check(state && state->m_CarSystem && state->m_Chassis, "active car state");
+            check(!strncmp(state->m_Chassis->nocoll_group_ident, name, IVP_NO_COLL_GROUP_STRING_LEN), "car group");
+            CKPhysicsManager *world = (CKPhysicsManager *)m;
+            check(world->m_CollisionSurfaces.Find(XString("body1234_long_Surface")) != world->m_CollisionSurfaces.End(),
+                  "chassis surface");
             if (stop <= CarReset)
             {
                 int mask = stop == CarReset ? 0 : stop - KeepAll;
@@ -223,7 +277,7 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 {
                     CKBehavior *remove = block(ctx, removeBody ? chassis : wheel, CKGUID(0x342E1060, 0x589765A3));
                     int silent = stop == SilentBody || stop == SilentWheel;
-                    remove->SetLocalParameterValue(0, &silent);
+                    remove->GetInputParameter(0)->GetRealSource()->SetValue(&silent);
                     run(ctx, remove);
                 }
 
@@ -245,6 +299,7 @@ static void drive(CKContext *ctx, CKBaseManager *m, bool defaults, bool varied, 
                 m->PreProcess();
             car->CallCallbackFunction(CKM_BEHAVIORRESET);
             check(!state->m_CarSystem, "release controller on behavior reset");
+            check(state->m_Unused1C == 0x3fedcba9 && state->m_Unused60 == 0x40123456, "vehicle storage on reset");
             CheckCarAnchors(ctx);
             m->OnCKPostReset();
             return;
@@ -324,6 +379,9 @@ int main(int argc, char **argv)
     fprintf(stderr, "managers ready\n");
     if (lifetime || carStop)
     {
+        CheckCarSettings(ctx, 0x10000);
+        CheckCarSettings(ctx, 0x20000);
+        CheckCarSettings(ctx, 0x30000);
         for (int mode = 0; mode < 2; ++mode)
             for (int stop = KeepAll; stop <= (carStop ? CarReset : WorldReset); ++stop)
                 drive(ctx, m, false, mode != 0, 0, 1, (CarStop)stop);

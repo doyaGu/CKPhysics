@@ -22,11 +22,15 @@ protected:
 
 public:
     CKPhysicsManager *m_PhysicsManager;
-    IVP_Real_Object *m_Wheels[4];
+    IVP_Real_Object *m_Wheels[IVP_RAYCAST_CAR_MAX_WHEELS];
     float m_SpeedSquared;
     float m_Friction[4];
     IVP_U_Float_Point m_Normal[4];
     float m_CounterTorque;
 };
+
+#if defined(_M_IX86)
+typedef char PhysicsRayCarSize[sizeof(PhysicsRayCar) == 0x6d8 ? 1 : -1];
+#endif
 
 #endif

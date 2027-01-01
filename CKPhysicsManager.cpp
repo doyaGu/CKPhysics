@@ -440,7 +440,7 @@ void CKPhysicsManager::OnPhysicsAttribute(CKAttributeType, CKBOOL added, CKBeObj
 
     entity->SetMoveableFlags(flags & ~VX_MOVEABLE_DONTUPDATEFROMPARENT);
     CKPhysicsManager *man = (CKPhysicsManager *)arg;
-    PhysicsObject *object = man->GetPhysicsObject(entity);
+    PhysicsObject *object = man->GetPhysicsObject(entity, FALSE, TRUE);
     if (!object)
         return;
     if (man->m_Environment && object->m_RealObject)
@@ -478,30 +478,6 @@ CKBOOL CKPhysicsManager::IsBodyInWorld(IVP_Real_Object *body) const
     return FALSE;
 }
 
-void CKPhysicsManager::DetachObject(CK3dEntity *entity)
-{
-    IVP_Real_Object *body = GetBody(entity);
-    if (!body)
-        return;
-    for (int i = 0; i < m_Listener->m_Collisions.Size(); ++i)
-    {
-        PhysicsCollision &collision = m_Listener->m_Collisions[i];
-        if (collision.m_Objects[0] == body || collision.m_Objects[1] == body)
-            collision.m_Objects[0] = collision.m_Objects[1] = NULL;
-    }
-    const XObjectPointerArray &objects = m_Context->GetAttributeManager()->GetGlobalAttributeListPtr(m_ObjectType);
-    for (int i = 0; i < objects.Size(); ++i)
-    {
-        PhysicsObject *object = GetPhysicsObject((CK3dEntity *)objects[i]);
-        if (!object)
-            continue;
-        while (object->m_Contacts.Remove(body))
-        {
-            // One entry per friction point.
-        }
-    }
-}
-
 CKERROR CKPhysicsManager::SequenceToBeDeleted(CK_ID *, int)
 {
     CKAttributeManager *am = m_Context->GetAttributeManager();
@@ -522,7 +498,6 @@ void CKPhysicsManager::RemoveBody(CK3dEntity *ent, CKBOOL silent)
     PhysicsObject *object = GetPhysicsObject(ent);
     if (!object || !object->m_RealObject)
         return;
-    DetachObject(ent);
     if (silent)
         object->m_RealObject->delete_silently();
     else

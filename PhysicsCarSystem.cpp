@@ -5,6 +5,12 @@
 #include "ivp_core.hxx"
 #include "ivu_fpu.hxx"
 
+#if defined(_M_IX86)
+typedef char PhysicsCarSystemSize[sizeof(PhysicsCarSystem) == 0x144 ? 1 : -1];
+typedef char PhysicsCarSolverSize[sizeof(IVP_Constraint_Solver_Car) == 0xa8 ? 1 : -1];
+typedef char PhysicsCarTemplateSize[sizeof(IVP_Template_Car_System) == 0x264 ? 1 : -1];
+#endif
+
 PhysicsCarSystem::PhysicsCarSystem(IVP_Environment *env, IVP_Template_Car_System *car)
     : IVP_Car_System_Real_Wheels(env, car)
 {
@@ -27,10 +33,7 @@ void PhysicsCarSystem::ReleaseActuators(CKPhysicsManager *manager)
     DeleteController(car_act_torque_body, manager);
     DeleteController(car_act_down_force, manager);
     DeleteController(car_act_extra_gravity, manager);
-    DeleteController(booster_actuator[0], manager);
-    DeleteController(booster_actuator[1], manager);
-    DeleteController(car_act_powerslide_back, manager);
-    DeleteController(car_act_powerslide_front, manager);
+    DeleteController(booster_actuator, manager);
 
     for (int i = 0; i < 4; ++i)
     {

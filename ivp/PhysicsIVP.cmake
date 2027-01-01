@@ -1,4 +1,6 @@
 set(_physics_units
+        ivp_compact_builder/ivp_rot_inertia_solver.cxx
+        ivp_controller/ivp_controller_raycast_car.cxx
         ivp_intern/ivp_calc_next_psi_solver.cxx
         ivp_intern/ivp_friction.cxx
         ivp_intern/ivp_friction_gaps.cxx
@@ -24,10 +26,13 @@ else ()
     set(IVP_INCLUDE_QHULL ON CACHE BOOL "Include the original convex hull builder" FORCE)
     set(IVP_REENTRANT_QHULL OFF CACHE BOOL "Use the original Ipion hull builder" FORCE)
     add_subdirectory("${PHYSICS_IVP_SOURCE_DIR}" ivp)
+    target_include_directories(ivp_controller BEFORE PRIVATE "${CMAKE_CURRENT_LIST_DIR}/ivp_controller")
     get_filename_component(_physics_dir "${PHYSICS_IVP_SOURCE_DIR}" ABSOLUTE)
     foreach (unit IN LISTS _physics_units)
         if (unit MATCHES "^ivp_controller/")
             set(_physics_target ivp_controller)
+        elseif (unit MATCHES "^ivp_compact_builder/")
+            set(_physics_target ivp_compact_builder)
         elseif (unit MATCHES "^ivp_utility/")
             set(_physics_target ivp_utility)
         else ()
@@ -42,3 +47,4 @@ else ()
         set_property(TARGET ${_physics_target} PROPERTY SOURCES "${_physics_sources}")
     endforeach ()
 endif ()
+include_directories(BEFORE "${CMAKE_CURRENT_LIST_DIR}/ivp_controller")

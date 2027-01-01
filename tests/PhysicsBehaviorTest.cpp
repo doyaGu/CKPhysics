@@ -392,13 +392,22 @@ static void Exercise(int id, bool world, bool option)
         if (id == TestModifyPhysicsProperties)
         {
             float friction = .125f, mass = 3;
-            Edit(b, 0, 10);
+            Edit(b, 0, 26);
+            char group[] = "ABCDEFGH";
+            check(b->GetInputParameter(4)->GetRealSource()->SetValue(group, sizeof(group)) == CK_OK, "set group");
             Parameter(b, 1, &friction);
             Parameter(b, 3, &mass);
             Execute(b);
             b = Create(TestGetPhysicsProperties, First);
         }
         Execute(b);
+        if (id == TestModifyPhysicsProperties)
+        {
+            CKParameterOut *group = b->GetOutputParameter(4);
+            check(group->GetDataSize() >= IVP_NO_COLL_GROUP_STRING_LEN &&
+                  !memcmp(group->GetReadDataPtr(), "ABCDEFGH", IVP_NO_COLL_GROUP_STRING_LEN),
+                  "eight byte collision group");
+        }
         float f[3] = {};
         for (int i = 0; i < 3; i++)
             b->GetOutputParameterValue(i + 1, f + i);
@@ -501,6 +510,14 @@ static void Exercise(int id, bool world, bool option)
         Edit(b, 1, 3);
         Edit(b, 2, 3);
         Execute(b);
+        CKPhysicsManager *physics = (CKPhysicsManager *)Manager;
+        XArray<PhysicsCollision> &hits = physics->m_Listener->m_Collisions;
+        check(hits.Size() == 1, "recorded collision");
+        IVP_Real_Object *a = hits[0].m_Objects[0];
+        IVP_Real_Object *otherBody = hits[0].m_Objects[1];
+        Context->DestroyObject(Second);
+        check(hits.Size() == 1 && hits[0].m_Objects[0] == a && hits[0].m_Objects[1] == otherBody,
+              "retain frame collisions");
         break;
     }
     case TestPhysicsIsContact:

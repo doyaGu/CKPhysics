@@ -9,8 +9,6 @@ class PhysicsVehicle
 public:
     PhysicsVehicle()
     {
-        m_PhysicsManager = NULL;
-        m_Reserved1C = m_Reserved60 = 0;
         m_Chassis = NULL;
         m_CarSystem = NULL;
         for (int i = 0; i < 4; ++i)
@@ -19,7 +17,6 @@ public:
     }
     ~PhysicsVehicle() { Reset(); }
     void Reset();
-    void Clear();
     int Execute(const CKBehaviorContext &behcontext);
     void Update(const CKBehaviorContext &behcontext);
 
@@ -27,7 +24,7 @@ public:
     IVP_Real_Object *m_Chassis;
     CK3dEntity *m_Wheels[4];
     IVP_Car_System *m_CarSystem;
-    CKDWORD m_Reserved1C;
+    CKDWORD m_Unused1C;
     float m_GearRatio[5];
     float m_FrontDrive;
     float m_EnginePower;
@@ -38,7 +35,7 @@ public:
     float m_Mass;
     float m_WheelMass[2];
     float m_DownForce;
-    CKDWORD m_Reserved60;
+    CKDWORD m_Unused60;
     float m_SteeringLimit;
     float m_SteeringSpeed;
     float m_SteeringRate;

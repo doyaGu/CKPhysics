@@ -85,30 +85,9 @@ int PhysicsCar(const CKBehaviorContext &behcontext)
     return car->Execute(behcontext);
 }
 
-static void RemoveInputParameters(CKBehavior *beh, int count)
-{
-    while (beh->GetInputParameterCount() > count)
-        CKDestroyObject(beh->RemoveInputParameter(beh->GetInputParameterCount() - 1));
-}
-
-static void SetInputParameter(CKBehavior *beh, int i, CKSTRING name, CKGUID guid)
-{
-    if (i >= beh->GetInputParameterCount())
-        beh->CreateInputParameter(name, guid);
-    else if (CKParameterIn *p = beh->GetInputParameter(i))
-        p->SetGUID(guid, TRUE, name);
-}
-
 CKERROR PhysicsCarCallBack(const CKBehaviorContext &behcontext)
 {
     CKBehavior *beh = behcontext.Behavior;
-
-    int carSettings = 0;
-    beh->GetLocalParameterValue(1, &carSettings);
-
-    CKPhysicsManager *man = CKPhysicsManager::GetManager(behcontext.Context);
-    if (!man)
-        return CK_OK;
 
     PhysicsVehicle *car = NULL;
     switch (behcontext.CallbackMessage)
@@ -134,32 +113,61 @@ CKERROR PhysicsCarCallBack(const CKBehaviorContext &behcontext)
     default:
         return CK_OK;
     }
-    const int use = carSettings;
-    const int base = (use & 1) ? 4 : 8;
 
-    while (beh->GetInputCount() > 2)
-        beh->DeleteInput(beh->GetInputCount() - 1);
-    if (base == 8)
-    {
-        beh->CreateInput("Forward");
-        beh->CreateInput("Backward");
-        beh->CreateInput("Turn Left");
-        beh->CreateInput("Turn Right");
-        RemoveInputParameters(beh, 5);
-    }
-    else
-    {
-        const CKGUID analog(0xf3c84b4e, 0xffacc34);
-        SetInputParameter(beh, 5, "Forward/Backward", analog);
-        SetInputParameter(beh, 6, "Left/Right", analog);
-    }
-    beh->CreateInput("Handbrake");
-    beh->CreateInput("Booster");
-    if (use & 8)
-    {
-        beh->CreateInput("Gear Up");
-        beh->CreateInput("Gear Down");
-    }
+    int carSettings = 0;
+    beh->GetLocalParameterValue(1, &carSettings);
+    beh->GetLocalParameterValue(0, &car);
+    if (!car)
+        return CK_OK;
 
+    CKBOOL manual = beh->GetVersion() > 0x10000;
+    CKBOOL analog = carSettings & 1;
+    if (analog != car->m_Analog)
+    {
+        car->m_Analog = analog;
+        for (int i = beh->GetInputCount() - 1; i >= 2; --i)
+            beh->DeleteInput(i);
+        if (!analog)
+        {
+            beh->AddInput("Forward");
+            beh->AddInput("Backward");
+            beh->AddInput("Turn Left");
+            beh->AddInput("Turn Right");
+        }
+        beh->AddInput("Handbrake");
+        beh->AddInput("Booster");
+        if (manual && car->m_Manual)
+        {
+            beh->AddInput("Gear Up");
+            beh->AddInput("Gear Down");
+        }
+        if (analog)
+        {
+            const CKGUID guid(0xF3C84B4E, 0x0FFACC34);
+            beh->CreateInputParameter("Forward/Backward", guid);
+            beh->CreateInputParameter("Left/Right", guid);
+        }
+        else
+        {
+            CKDestroyObject(beh->RemoveInputParameter(5));
+            CKDestroyObject(beh->RemoveInputParameter(4));
+        }
+    }
+    if (manual)
+    {
+        if ((carSettings & 8) && !car->m_Manual)
+        {
+            car->m_Manual = TRUE;
+            beh->AddInput("Gear Up");
+            beh->AddInput("Gear Down");
+        }
+        else if (!(carSettings & 8) && car->m_Manual)
+        {
+            car->m_Manual = FALSE;
+            int index = analog ? 4 : 8;
+            beh->DeleteInput(index + 1);
+            beh->DeleteInput(index);
+        }
+    }
     return CK_OK;
 }

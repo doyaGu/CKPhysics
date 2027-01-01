@@ -6,9 +6,9 @@ The manager GUID is `02B90B3D-518D34DF`. The behavior library GUID is `21992370-
 
 [CKPhysicsManager.cpp](CKPhysicsManager.cpp) owns the IVP environment and registers parameter types. [PhysicsObject.cpp](PhysicsObject.cpp) constructs the bodies and writes poses back to Virtools. [PhysicsContactListener.cpp](PhysicsContactListener.cpp) records collisions after IVP computes the impact velocity. The manager steps in PreProcess.
 
-[PhysicsCar.cpp](Behaviors/PhysicsCar.cpp) defines the behavior and its callback. [PhysicsVehicle](PhysicsVehicle.cpp) reads the car tables and handles the driving inputs. [PhysicsCarSystem.cpp](PhysicsCarSystem.cpp) sets the precision for real-wheel initialization and checks that the constraint solver was created. [PhysicsRayCar](PhysicsRayCar.cpp) implements the raycast vehicle, including wheel placement, per-material grip, suspension, steering forces and body countertorque. [MotionController.cpp](Behaviors/MotionController.cpp) updates each controlled body's limits and target every frame. The vehicle state occupies 0xA8 bytes on Win32. The fields at offsets 0x1C and 0x60 remain unidentified.
+[PhysicsCar.cpp](Behaviors/PhysicsCar.cpp) defines the behavior and its callback. [PhysicsVehicle](PhysicsVehicle.cpp) reads the car tables and handles the driving inputs. [PhysicsCarSystem.cpp](PhysicsCarSystem.cpp) sets the precision for real-wheel initialization and checks that the constraint solver was created. [PhysicsRayCar](PhysicsRayCar.cpp) implements the raycast vehicle, including wheel placement, per-material grip, suspension, steering forces and body countertorque. [MotionController.cpp](Behaviors/MotionController.cpp) updates each controlled body's limits and target every frame. The vehicle state occupies 0xA8 bytes on Win32. The constructor leaves offsets 0x1C and 0x60 untouched. The Win32 tests insert distinct values there and check that driving, stopping and resetting preserve both. Their original field names and types are unknown.
 
-[PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects the private IVP source files for Physics. When physics_RT already owns the IVP targets, these files compile into Physics without changing the shared archives. The real-wheel constructor creates the constraints and springs once. IVP retains their registration order when contact changes cause the simulation unit to be rebuilt. This order affects rounding when several controllers have equal priority.
+[PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects the private IVP source files for Physics. When physics_RT already owns the IVP targets, these files compile into Physics without changing the shared archives. The Win32 real-wheel system occupies 0x144 bytes, its constraint solver 0xA8 and the ray car 0x6D8. The real-wheel constructor creates the constraints and springs once. IVP retains their registration order when contact changes cause the simulation unit to be rebuilt. This order affects rounding when several controllers have equal priority.
 
 ## Build
 
@@ -16,7 +16,7 @@ The NeMo2 revision used for the replay predates the Physics module. In that tree
 
 From the NeMo2 root use the project's normal dependency setup and select `-DNEMO_MODULES=Physics`. Build target `Physics` for a loadable plugin. For a static build enable `-DNEMO_BUILD_STATIC=ON` and select `PhysicsStatic`. Choose either Physics or physics_RT for a statically linked host. Their public building block functions may have the same names.
 
-Physics has no dependency on the physics_RT plugin, manager, callbacks or snapshots. Clone this repository recursively into `Source/BuildingBlocks/Physics`. The `ivp/upstream` submodule pins IVP and its libx87 dependency. CKPhysics supplies 13 modified IVP translation units and a local friction solver header. [PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects these sources at build time. The pinned upstream submodule is unchanged. The replay results apply to this combination. To use a separate IVP checkout set `-DPHYSICS_IVP_SOURCE_DIR=<path>`. Geometry and environment support were adapted from the Apache-2.0 sources in physics_RT. See [LICENSE](LICENSE).
+Physics has no dependency on the physics_RT plugin, manager, callbacks or snapshots. Clone this repository recursively into `Source/BuildingBlocks/Physics`. The `ivp/upstream` submodule pins IVP and its libx87 dependency. CKPhysics supplies 15 private IVP translation units and local headers for the friction solver and car controllers. [PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects these sources at build time. The pinned upstream submodule is unchanged. The replay results apply to this combination. To use a separate IVP checkout set `-DPHYSICS_IVP_SOURCE_DIR=<path>`. Geometry and environment support were adapted from the Apache-2.0 sources in physics_RT. See [LICENSE](LICENSE).
 
 For a Virtools 2.1 host use the original Win32 SDK and a separate build directory.
 
@@ -72,7 +72,7 @@ The 2.1 two-point ball joint returns a null handle. A single-object collision qu
 
 Use the CMake target for the NeMo2 Win32 host. A separately built x86 test harness exited before the first frame with frame pointer omission enabled. It passed with the project's `/Oy-` setting. The cause has not been isolated.
 
-The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. The x64 static library was compiled separately. Platform coverage for the full race is documented below. Catalog equality covers the fields emitted by PhysicsCatalogTest. The original manager's complete binary layout, contact filtering, controller callbacks, debug rendering, scene loading and other platforms still require verification.
+The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. The x64 static library was compiled separately. Platform coverage for the full race is documented below. Catalog equality covers the fields emitted by PhysicsCatalogTest. These checks cover the listed cases. They do not establish equivalence for every contact filter, controller callback, scene or rendering device.
 
 ### Physics Manager
 
@@ -88,11 +88,21 @@ Physics Car keeps the car system in the behavior's local state. Off releases the
 
 Deleting a wheel or chassis can destroy the solver before the real-wheel system. A ray car survives wheel deletion and unregisters itself when its chassis core is destroyed. These events and a manager reset leave the behavior's local pointers unchanged. The port checks world membership before using a wheel, solver or ray controller that IVP may have deleted. Removing the Physics Object attribute alone leaves the body in the world. The port disables collision detection on that body and drops its references to the entity and material.
 
-Run `physics_trace.exe <renderer> <plugin> --car-stop` with either DLL to check the four masks, behavior reset and remaining anchors in both wheel modes. The rebuilt plugin's `--car-lifetime` test also covers entity deletion, attribute removal, both UnPhysicalize modes, wheel locks and delayed behavior reset after world teardown.
+Run `physics_trace.exe <renderer> <plugin> --car-stop` with either DLL to check missing data arrays, settings edits in versions 1 through 3, eight-byte collision groups, the four stop masks, behavior reset and remaining anchors in both wheel modes. The rebuilt plugin's `--car-lifetime` test also covers entity deletion, attribute removal, both UnPhysicalize modes, wheel locks and delayed behavior reset after world teardown.
 
 An empty surface table produces no chunk. A nonempty table produces identifier `0x02B90B3D`, version 1 and a count of stored surfaces. Each stored entry contains its name and the compact IVP surface buffer. Runtime entries can leave the count at zero. Loading a duplicate name overwrites the table entry. Existing bodies continue to use the old geometry. Reset discards entries marked for rebuilding. Explicit deletion and scene clearing release only current entries.
 
 **Known leak in the original and this reconstruction.** A displaced surface manager and its compact buffer remain allocated even when the old surface had no users. The Win32 host observed both allocations after context shutdown. Avoid repeated imports of the same name. Only delete a named surface once its bodies have been removed.
+
+## Debug rendering
+
+On Win32, pass an output file as the third argument to `physics_manager.exe`. The host uses a hidden window and driver zero. It captures four debug modes, then repeats modes 2 and 3 with a custom material and a rotated, scaled box. Each frame occupies 256 × 256 × 4 bytes. Compare captures on the same device.
+
+```powershell
+.\physics_manager.exe $renderer $reference original.raw
+.\physics_manager.exe $renderer $candidate rebuilt.raw
+cmake -E compare_files original.raw rebuilt.raw
+```
 
 ## Demolition Champions replay
 
@@ -108,7 +118,7 @@ The first divergence at frame 706 came from the second body's pending angular ve
 
 [PhysicsRaceTest.cpp](tests/PhysicsRaceTest.cpp) loads CK2_3D and Physics into a fresh CKContext. It recreates the track and three vehicles from the original building block parameters. Each tick runs the manager and replays the recorded car inputs and motion targets in order. The host takes no reference trajectory as input. With emulation enabled [CheckRace.cmake](tests/CheckRace.cmake) compares both output files after the process exits, allowing only line ending differences.
 
-Configure a desktop tests preset with `-DNEMO_MODULES=Physics -DNEMO_X87=SOFT -DPHYSICS_RACE_DIR=<absolute path to analysis/replay/romount>`. Build `physics_race` and run `ctest --test-dir <build> -C Release -R "^physics_romount$" --no-tests=error --output-on-failure`. The fixture stays in the game workspace. The other tests work without it.
+Configure a desktop tests preset with `-DNEMO_MODULES=Physics -DNEMO_X87=SOFT -DPHYSICS_RACE_DIR=<absolute path to analysis/replay/romount>`. Build `physics_race` and run `ctest --test-dir <build> -C Release -R "^physics_romount$" --no-tests=error --output-on-failure`. If the fixture also contains `original.surfaces`, the host writes the three compact chassis surfaces in first-frame callback order. With SOFT the test compares every byte, including center of mass and radius. The fixture stays in the game workspace. The other tests work without it.
 
 With `OFF`, the host checks callback order, controller returns, finite state, acceleration, track bounds and wheel contact. The recorded AI targets are fixed. Small trajectory differences after contact can cause an opponent to miss a turn and stay against a barrier. Use a fresh Win32 game run with live AI to check lap completion and scoring. A successful native arithmetic replay alone does not establish that all three cars finished.
 

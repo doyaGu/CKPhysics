@@ -4,6 +4,8 @@
 #include "PhysicsVehicle.h"
 #include "PhysicsRayCar.h"
 #include "ivp_core.hxx"
+#include "ivp_surman_polygon.hxx"
+#include "ivp_compact_surface.hxx"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +41,7 @@ static CKContext *Context;
 static CKBehaviorContext Call;
 static CKBehavior *Car[3], *Follow[3];
 static CK3dEntity *Target[3];
-static FILE *Scene, *Inputs, *Trace, *Core;
+static FILE *Scene, *Inputs, *Trace, *Core, *Surfaces;
 static int Frame;
 static int Contact[3][4];
 static float PeakSpeed[3];
@@ -216,7 +218,12 @@ static void Vehicle(int id)
     Check(Number() == 2 && Number() == id, "vehicle order");
     int version = Number();
     CK3dEntity *body = Entity();
-    body->SetCurrentMesh(Mesh());
+    CKMesh *mesh = Mesh();
+    const char *bodyName = body->GetName();
+    XString name(bodyName[0] == '0' + id ? bodyName + 1 : bodyName);
+    name += "_mesh";
+    mesh->SetName(name.Str());
+    body->SetCurrentMesh(mesh);
     for (int i = 0; i < 4; i++)
     {
         CK3dEntity *wheel = Entity();
@@ -305,6 +312,17 @@ static void Drive(int id, unsigned mask, float *v)
     PhysicsVehicle *state = NULL;
     b->GetLocalParameterValue(0, &state);
     Check(state && state->m_Chassis && state->m_CarSystem, "car system");
+    if (Surfaces && Frame == 3)
+    {
+        CKAttributeType type = Context->GetAttributeManager()->GetAttributeTypeByName("Physics Object");
+        PhysicsObject *object = NULL;
+        b->GetOwner()->GetAttributeParameter(type)->GetValue(&object);
+        Check(object && object->m_SurfaceManager, "chassis surface");
+        IVP_SurfaceManager_Polygon *polygon = (IVP_SurfaceManager_Polygon *)object->m_SurfaceManager;
+        const IVP_Compact_Surface *surface = polygon->get_compact_surface();
+        size_t size = surface->get_size();
+        Check(fwrite(surface, 1, size, Surfaces) == size, "compact surface");
+    }
     IVP_Core *core = state->m_Chassis->get_core();
     fprintf(Core, "%d %d", Frame, id);
     for (int j = 0; j < 3; j++)
@@ -338,10 +356,15 @@ static void Motion(int id, unsigned mask, float *v)
 
 int main(int argc, char **argv)
 {
-    if (argc != 7)
+    if (argc != 7 && argc != 8)
     {
         fprintf(stderr, "Usage: physics_race CK2_3D Physics setup.bin original.inputs output.trace output.core\n");
         return 1;
+    }
+    if (argc == 8)
+    {
+        Surfaces = fopen(argv[7], "wb");
+        Check(Surfaces != NULL, "open surfaces");
     }
     Scene = fopen(argv[3], "rb");
     Inputs = fopen(argv[4], "r");
@@ -412,6 +435,8 @@ int main(int argc, char **argv)
     }
     Check(fclose(Core) == 0 && fclose(Trace) == 0, "write");
     fclose(Inputs);
+    if (Surfaces)
+        Check(fclose(Surfaces) == 0, "close surfaces");
     fclose(Scene);
     PhysicsVehicle *vehicles[3];
     IVP_Car_System *systems[3];
