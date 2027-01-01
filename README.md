@@ -12,9 +12,11 @@ The manager GUID is `02B90B3D-518D34DF`. The behavior library GUID is `21992370-
 
 ## Build
 
+The NeMo2 revision used for the replay predates the Physics module. In that tree, add Physics to the building block lists in `cmake/NeMo2Modules.cmake` and `Source/BuildingBlocks/CMakeLists.txt` and declare its CK2_3D dependency in `cmake/NeMo2ModuleDependencies.json`.
+
 From the NeMo2 root use the project's normal dependency setup and select `-DNEMO_MODULES=Physics`. Build target `Physics` for a loadable plugin. For a static build enable `-DNEMO_BUILD_STATIC=ON` and select `PhysicsStatic`. Choose either Physics or physics_RT for a statically linked host. Their public building block functions may have the same names.
 
-Physics has no dependency on the physics_RT plugin, manager, callbacks or snapshots. Clone this repository recursively into `Source/BuildingBlocks/Physics`. The `ivp/upstream` submodule pins IVP and its libx87 dependency. The adjacent IVP directories hold the Virtools 2.1 translation units. To use a separate IVP checkout set `-DPHYSICS_IVP_SOURCE_DIR=<path>`. Geometry and environment support were adapted from the Apache-2.0 sources in physics_RT. See [LICENSE](LICENSE).
+Physics has no dependency on the physics_RT plugin, manager, callbacks or snapshots. Clone this repository recursively into `Source/BuildingBlocks/Physics`. The `ivp/upstream` submodule pins IVP and its libx87 dependency. CKPhysics supplies 13 modified IVP translation units and a local friction solver header. [PhysicsIVP.cmake](ivp/PhysicsIVP.cmake) selects these sources at build time. The pinned upstream submodule is unchanged. The replay results apply to this combination. To use a separate IVP checkout set `-DPHYSICS_IVP_SOURCE_DIR=<path>`. Geometry and environment support were adapted from the Apache-2.0 sources in physics_RT. See [LICENSE](LICENSE).
 
 For a Virtools 2.1 host use the original Win32 SDK and a separate build directory.
 
@@ -58,7 +60,7 @@ The NeMo2 test build uses `-DNEMO_BUILD_TESTS=ON`. Build `physics_trace` and run
 
 Use the CMake target for the NeMo2 Win32 host. A separately built x86 test harness exited before the first frame with frame pointer omission enabled. It passed with the project's `/Oy-` setting. The cause has not been isolated.
 
-The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. Windows ARM64 and the x64 static library were only compiled. Catalog equality covers the fields emitted by PhysicsCatalogTest. The original manager's complete binary layout, contact filtering, controller callbacks, debug rendering, scene loading and other platforms still require verification.
+The trace results cover the Virtools 2.1 Win32 host and NeMo2 Windows x86 and x64 with software x87 arithmetic. The x64 static library was compiled separately. Platform coverage for the full race is documented below. Catalog equality covers the fields emitted by PhysicsCatalogTest. The original manager's complete binary layout, contact filtering, controller callbacks, debug rendering, scene loading and other platforms still require verification.
 
 ## Demolition Champions replay
 
@@ -76,6 +78,6 @@ The first divergence at frame 706 came from the second body's pending angular ve
 
 Configure a desktop tests preset with `-DNEMO_MODULES=Physics -DNEMO_X87=SOFT -DPHYSICS_RACE_DIR=<absolute path to analysis/replay/romount>`. Build `physics_race` and run `ctest --test-dir <build> -C Release -R "^physics_romount$" --no-tests=error --output-on-failure`. The fixture stays in the game workspace. The other tests work without it.
 
-The replay used IVP `8d3b2f8ea686543773eda3947a7aa09e1747c6e6` and libx87 `d9a74afe1fa9fa4d82edb8625c4dadbc828ca9fc`. Windows x86 and x64, Linux x64 under WSL2, Linux ARM64 under QEMU and Android arm64-v8a under the emulator's native bridge matched every sampled word. Windows ARM64 was cross-compiled only. Neither macOS architecture was run. Game scripts and scoring were checked separately in the original Win32 host.
+The replay used IVP `8d3b2f8ea686543773eda3947a7aa09e1747c6e6` and libx87 `d9a74afe1fa9fa4d82edb8625c4dadbc828ca9fc`. Windows x86 and x64, Linux x64 under WSL2, Linux ARM64 under QEMU and Android arm64-v8a under the emulator's native bridge matched every sampled word. Commit `0f5cdfb` also matched every sampled word on Windows 11 ARM64, macOS x86_64 on Intel and macOS arm64 on a virtual Apple M2 Pro. Each hosted runner verified the architecture of the executable and both plugins. Neither Mac used Rosetta. Game scripts and scoring were checked separately in the original Win32 host.
 
 At frame 11695 the first discrepancy on 64-bit builds was a one-ULP difference in the point-to-plane gap. [ivp_mindist_friction.cxx](ivp/ivp_intern/ivp_mindist_friction.cxx) follows the x87 evaluation order at RVA 0x37A0F through 0x37A6C. Both projections stay in registers through subtraction. Storing either projection too early changes the accumulated friction energy and the pressure at the right front wheel.
